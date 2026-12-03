@@ -281,6 +281,25 @@ def _resolve_kernel_exe():
     return None
 
 
+PLAIN_MARKER = "--- measurements ---"
+
+
+def _plain_part(output):
+    """The kernel's reply is plain words first, then the marker
+    line, then the technical measurements. The front end gets
+    only the plain part. Without the marker (an old kernel, or
+    unexpected output), the whole output comes back as-is —
+    never a blank reply, never an invented one. The last
+    marker line wins: the plain part quotes his own words,
+    and the quote could hold the marker text itself."""
+    lines = output.splitlines()
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip() == PLAIN_MARKER:
+            plain = "\n".join(lines[:i]).strip()
+            return plain if plain else output
+    return output
+
+
 def run_kernel_ask(prompt, vision_text=None):
     """One question through the kernel. Returns (reply, None) on
     success, or (None, honest-error-message) — never a model reply."""
@@ -294,9 +313,20 @@ def run_kernel_ask(prompt, vision_text=None):
     args = [exe, "ask", prompt]
     if vision_text:
         args += ["--vision", vision_text]
+    # The kernel learns the question into its word memory as
+    # it talks. That file must NOT land in the project folder:
+    # Live Server reloads the page on any file change there
+    # (the same reason the vision text lives in the temp
+    # folder). So the conversation's word memory lives in the
+    # temp folder — separate from the book's map the
+    # command line uses.
+    env = dict(os.environ)
+    env["UQTN_WORD_MEMORY"] = str(
+        Path(tempfile.gettempdir()) / "krimoxous_word_memory.txt"
+    )
     try:
         proc = subprocess.run(
-           args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KERNEL_TIMEOUT_SECS
+           args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KERNEL_TIMEOUT_SECS, env=env
         )
     except subprocess.TimeoutExpired:
         return None, (
@@ -313,7 +343,7 @@ def run_kernel_ask(prompt, vision_text=None):
     out = (proc.stdout or "").strip()
     if not out:
         return None, "The kernel answered with nothing — no reply, nothing invented."
-    return out, None
+    return _plain_part(out), None
 
 
 @app.post("/api/chat", response_model=ChatResponse)

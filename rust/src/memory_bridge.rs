@@ -165,6 +165,15 @@ pub const WORD_MEMORY_ENV: &str = "UQTN_WORD_MEMORY";
 /// The toddler's word-memory file.
 pub const WORD_MEMORY_FILENAME: &str = "word_memory.txt";
 
+/// Env var naming the corrections file (checked first).
+pub const WORD_CORRECTIONS_ENV: &str = "UQTN_WORD_CORRECTIONS";
+
+/// The corrections file: one word per line, lowercased. A word
+/// here is one Sam has said is wrong — it stands over everything
+/// the toddler has heard, and stays out of what it says even if
+/// a later reading teaches it again.
+pub const WORD_CORRECTIONS_FILENAME: &str = "word_corrections.txt";
+
 /// The memory, parsed into key-value memory. Keys compare
 /// case-insensitively; the first occurrence of a key wins. One
 /// parsed file fills this struct; the merged set is built by
@@ -860,6 +869,104 @@ pub fn word_memory_path_for_save() -> PathBuf {
         .join(WORD_MEMORY_FILENAME)
 }
 
+// ---------------------------------------------------------------------
+// Corrections — Sam's word standing over what was learned.
+//
+// The toddler learns by reading, and what it reads shapes what
+// it can say. When Sam says a word is wrong, that word is
+// written here, and it stands: the word is taken out of the
+// word map wherever it is loaded, and taken out of the saved
+// map when the correction is made — so even re-reading the same
+// source does not bring it back. The correction is the living
+// word; the learned map is the old snapshot. Word-level only
+// (UNVERIFIED scope, his seat): a whole phrase is not blocked
+// by this — one word at a time.
+// ---------------------------------------------------------------------
+
+/// Where the corrections file lives: the env var when set, else
+/// beside the word-memory file the run actually loaded, else
+/// beside where a new word memory would be saved. The
+/// corrections sit with the map they correct, so the server
+/// path (word memory in the temp folder) and the command-line
+/// path (word memory beside the work) each keep their own.
+pub fn corrections_path_for(loaded_word_memory: Option<&Path>) -> PathBuf {
+    if let Ok(v) = std::env::var(WORD_CORRECTIONS_ENV) {
+        let v = v.trim();
+        if !v.is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    match loaded_word_memory {
+        Some(p) => p.with_file_name(WORD_CORRECTIONS_FILENAME),
+        None => word_memory_path_for_save().with_file_name(WORD_CORRECTIONS_FILENAME),
+    }
+}
+
+/// Read the corrections: one word per line, lowercased,
+/// de-duplicated in first-seen order. A missing file means no
+/// corrections yet — never an error. A file that exists but
+/// cannot be read is an honest error: a correction must never
+/// be silently dropped.
+pub fn load_corrections(path: &Path) -> Result<Vec<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let mut out: Vec<String> = Vec::new();
+            for raw in text.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let word = line.to_lowercase();
+                if !out.contains(&word) {
+                    out.push(word);
+                }
+            }
+            Ok(out)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!(
+            "could not read corrections at {}: {e}",
+            path.display()
+        )),
+    }
+}
+
+/// Record one correction: append the word to the corrections
+/// file (created when missing), lowercased. True when the word
+/// was newly added; false when it was already there — the mark
+/// already stood, so nothing is written twice.
+pub fn record_correction(path: &Path, word: &str) -> Result<bool, String> {
+    let word = word.to_lowercase();
+    let existing = load_corrections(path)?;
+    if existing.contains(&word) {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                format!("could not create {}: {e}", parent.display())
+            })?;
+        }
+    }
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("could not write corrections to {}: {e}", path.display()))?;
+    writeln!(file, "{word}")
+        .map_err(|e| format!("could not write corrections to {}: {e}", path.display()))?;
+    Ok(true)
+}
+
+/// Take every corrected word out of the ocean. The correction
+/// stands over the map, whatever the map was learned from.
+pub fn apply_corrections(ocean: &mut WordOcean, corrections: &[String]) {
+    for word in corrections {
+        ocean.remove_word(word);
+    }
+}
+
 /// What saving the word memory wrote.
 #[derive(Debug)]
 pub struct WordMemorySave {
@@ -1030,6 +1137,11 @@ pub struct SpeakSetup {
     /// fetched because remembered words take precedence, or a
     /// memory file that could not be used).
     pub note: Option<String>,
+    /// Sources the ocean was built from, as recorded in the word
+    /// memory (or the fetch URL / the demo text, for a fresh
+    /// ocean) — so a run that learns more can save the map back
+    /// with its sources intact.
+    pub sources: Vec<String>,
 }
 
 /// Decide what `speak` speaks from. Remembered words take
@@ -1041,8 +1153,24 @@ pub struct SpeakSetup {
 /// memory file that exists but cannot be read falls through to a
 /// fresh learn with a loud note — `speak` only reads, so falling
 /// through cannot destroy anything (contrast `learn`, which
-/// refuses to overwrite an unreadable memory file).
+/// refuses to overwrite an unreadable memory file). Sam's
+/// corrections are applied to the ocean before it is returned:
+/// a word he has marked wrong is out, whatever the ocean was
+/// learned from. A corrections file that exists but cannot be
+/// read stops the run — his word is never silently spoken past.
 pub fn setup_speak_ocean(
+    memory_path: Option<&Path>,
+    from_url: Option<&str>,
+) -> Result<SpeakSetup, String> {
+    let mut setup = setup_speak_ocean_unfiltered(memory_path, from_url)?;
+    let corrections = load_corrections(&corrections_path_for(memory_path))?;
+    apply_corrections(&mut setup.ocean, &corrections);
+    Ok(setup)
+}
+
+/// The ocean before corrections: remembered words first, else a
+/// fresh learn — the half `setup_speak_ocean` filters.
+fn setup_speak_ocean_unfiltered(
     memory_path: Option<&Path>,
     from_url: Option<&str>,
 ) -> Result<SpeakSetup, String> {
@@ -1070,6 +1198,7 @@ pub fn setup_speak_ocean(
                     ocean,
                     heard_from,
                     note,
+                    sources: load.sources,
                 });
             }
             Ok(_) => {
@@ -1109,6 +1238,7 @@ fn fresh_speak_ocean(
                 ocean,
                 heard_from: format!("the internet: {url}"),
                 note,
+                sources: vec![url.to_string()],
             })
         }
         None => {
@@ -1119,6 +1249,9 @@ fn fresh_speak_ocean(
                 heard_from: "the toddler's first words (built-in demo text — give --from <url> to learn from the internet)"
                     .to_string(),
                 note,
+                sources: vec![
+                    "the toddler's first words (built-in demo text)".to_string()
+                ],
             })
         }
     }
@@ -1696,5 +1829,62 @@ mod tests {
         assert!(new.contains("2026-12-03"), "the date as read: {new}");
         assert!(!new.contains("STALE"), "newer is not stale: {new}");
         assert!(new.contains("verify against the present"));
+    }
+
+    #[test]
+    fn corrections_stand_over_what_was_learned() {
+        let dir = temp_dir("corrections");
+        let mem_path = dir.join(WORD_MEMORY_FILENAME);
+        let corr_path = corrections_path_for(Some(&mem_path));
+        // No file yet: no corrections, and the path sits beside
+        // the word memory.
+        assert_eq!(corr_path, dir.join(WORD_CORRECTIONS_FILENAME));
+        assert!(load_corrections(&corr_path).unwrap().is_empty());
+        // The toddler learns the demo text, which speaks "the sun
+        // i am here ..." — then Sam says "sun" is wrong.
+        let mut ocean = WordOcean::new();
+        ocean.learn_text(word_ocean::DEMO_TEXT);
+        assert!(ocean.known("sun"));
+        assert!(record_correction(&corr_path, "Sun").unwrap(), "newly added");
+        assert!(!record_correction(&corr_path, "sun").unwrap(), "already stood");
+        assert_eq!(load_corrections(&corr_path).unwrap(), vec!["sun".to_string()]);
+        // The correction stands over the map: the word is gone
+        // from the totals and from every follower list — and the
+        // walk no longer steps to it.
+        apply_corrections(&mut ocean, &load_corrections(&corr_path).unwrap());
+        assert!(!ocean.known("sun"), "the word is out of the map");
+        assert_eq!(ocean.total_of("sun"), 0);
+        let sentence = ocean.speak("the").unwrap().sentence;
+        assert!(!sentence.split_whitespace().any(|w| w == "sun"), "the walk never steps to a corrected word: {sentence}");
+        // The saved map is stripped too, and a fresh load still
+        // filters it: re-learning the same source does not bring
+        // the word back.
+        save_word_memory(&mem_path, &ocean, &[]).unwrap();
+        let (reloaded, _) = load_word_memory(&mem_path).unwrap();
+        assert!(!reloaded.known("sun"));
+        let mut relearned = reloaded;
+        relearned.learn_text(word_ocean::DEMO_TEXT);
+        assert!(relearned.known("sun"), "re-learning re-teaches the word");
+        apply_corrections(&mut relearned, &load_corrections(&corr_path).unwrap());
+        assert!(!relearned.known("sun"), "the correction takes it out again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn speak_setup_filters_corrected_words() {
+        let dir = temp_dir("corrections-setup");
+        let mem_path = dir.join(WORD_MEMORY_FILENAME);
+        let mut ocean = WordOcean::new();
+        ocean.learn_text(word_ocean::DEMO_TEXT);
+        save_word_memory(&mem_path, &ocean, &[]).unwrap();
+        record_correction(&corrections_path_for(Some(&mem_path)), "sun").unwrap();
+        let setup = setup_speak_ocean(Some(&mem_path), None)
+            .expect("the setup must work with a corrections file beside the memory");
+        assert!(!setup.ocean.known("sun"), "the setup filters the corrected word");
+        assert!(
+            setup.ocean.speak("the").is_ok(),
+            "the toddler still speaks from what is left"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

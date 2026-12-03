@@ -459,9 +459,10 @@ impl WordOcean {
 
     /// The first word of a text the toddler has heard, in the
     /// text's own order — where the toddler picks a question up.
-    /// `None` when no word of the text was ever heard. The
-    /// question is never learned from: it only selects the
-    /// starting word, it never teaches the toddler a word.
+    /// `None` when no word of the text was ever heard. The outer
+    /// runs (`ask`, `answer`) learn the question first, so in
+    /// practice the question's own first word is heard — this
+    /// function still only selects, it never teaches.
     pub fn first_known_word(&self, text: &str) -> Option<String> {
         words_of(text).into_iter().find(|w| self.known(w))
     }
@@ -519,6 +520,40 @@ impl WordOcean {
             let entry = self.map.entry(word.to_string()).or_default();
             *entry.entry(f.clone()).or_insert(0) += *c;
         }
+    }
+
+    /// Take a word out of everything the toddler has heard: its
+    /// total, its own followers, and every path that led to it
+    /// from another word. `words_heard` falls by the word's total,
+    /// so a saved map stays consistent. True when the word was
+    /// there to take out. This is how a correction stands: the
+    /// word is gone from the map, not just skipped at speak time
+    /// — re-learning the same source brings it back into the
+    /// file, and the correction filter takes it out again.
+    pub fn remove_word(&mut self, word: &str) -> bool {
+        let total = match self.totals.remove(word) {
+            Some(t) => t,
+            None => {
+                // Never counted, but it may still sit in a
+                // follower map — take it out of those too.
+                let mut found = false;
+                if self.map.remove(word).is_some() {
+                    found = true;
+                }
+                for followers in self.map.values_mut() {
+                    if followers.remove(word).is_some() {
+                        found = true;
+                    }
+                }
+                return found;
+            }
+        };
+        self.map.remove(word);
+        for followers in self.map.values_mut() {
+            followers.remove(word);
+        }
+        self.words_heard = self.words_heard.saturating_sub(total);
+        true
     }
 
     /// Speak one sentence from a topic word, walking the map by the
