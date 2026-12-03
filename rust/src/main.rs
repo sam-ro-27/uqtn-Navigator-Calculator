@@ -92,6 +92,7 @@ mod four_legs;
 mod framework;
 mod nav_loop;
 mod dirac_fluid;
+mod central_brain;
 
 // Krimoxous.AI live-feed analysis CLI (Part 2 port).
 // No arguments -> the original kernel demo, byte-for-byte behaviour.
@@ -222,6 +223,7 @@ fn main() {
         "gateway-demo" => gateway::demo(),
         "dirac-demo" => dirac::demo(),
         "fluid-demo" => dirac_fluid::demo(),
+        "brain-demo" => central_brain::demo(),
         "four-legs" => {
             // four-legs [env emo ment phys resistance] — default 0.2 each.
             // No vision input on this path; use `demo` for the full
@@ -320,7 +322,7 @@ fn main() {
             }
         }
         "help" | "--help" | "-h" => {
-            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
+            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
         }
         other => {
             eprintln!("unknown subcommand: {} (try: help)", other);

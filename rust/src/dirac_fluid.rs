@@ -376,6 +376,33 @@ impl DiracFluidFlow {
         }
     }
 
+    /// The topics currently in flow, in sorted order (read-only —
+    /// the brain reads the field through these getters; the fluid's
+    /// own state is never exposed for mutation). Sorted so the
+    /// brain's reports are deterministic, never HashMap order.
+    pub fn topic_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.topics.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    /// One topic's density (mass + energy), if the topic is known.
+    pub fn topic_density(&self, topic: &str) -> Option<f64> {
+        self.topics.get(topic).map(|t| t.density())
+    }
+
+    /// One topic's velocity (change in density per step), if known.
+    pub fn topic_velocity(&self, topic: &str) -> Option<f64> {
+        self.topics.get(topic).map(|t| t.velocity)
+    }
+
+    /// One topic's (mass, energy, resistance) legs, if known — the
+    /// reading the brain's decide walks by the one rule
+    /// (`probe_loop::decide`). Read-only.
+    pub fn topic_legs(&self, topic: &str) -> Option<(f64, f64, f64)> {
+        self.topics.get(topic).map(|t| probe_loop::read(&t.env))
+    }
+
     /// The flow regime of one topic (Oct 30 draft). Anchored and
     /// gathering (velocity > 0) reads Vortex — the loop pulling more
     /// in. Otherwise churning reads Turbulent, steady reads Laminar.
