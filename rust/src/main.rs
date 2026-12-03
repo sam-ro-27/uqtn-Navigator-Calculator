@@ -978,9 +978,9 @@ fn main() {
                         }
                         // The old spots, when any are still
                         // there: backups, no longer written.
-                        // The one shared map is the temp folder;
-                        // a file at the old spot joins it the
-                        // next time a run saves.
+                        // The one shared map is the Documents
+                        // folder; a file at the old spot joins
+                        // it the next time a run saves.
                         for legacy in memory_bridge::legacy_word_memory_paths() {
                             if legacy == p {
                                 println!(

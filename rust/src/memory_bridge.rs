@@ -116,16 +116,19 @@
 //!   after that is reported as dated, still to be verified
 //!   against the present, never assumed current.
 //! - The word-memory path: ONE shared map — the env var when
-//!   set, else the system temp folder
+//!   set, else the Documents folder
 //!   (`krimoxous_word_memory.txt`), read and written by both the
 //!   server path and the command line (GIVEN: his yes, Dec 3,
-//!   2026 — join them into one map). A word memory left in the
-//!   current directory or beside the binary, from before the
-//!   join, is merged in with max-semantics and left in place as
-//!   a backup, never written again. The shared file is outside
-//!   the project folder, so a chat run writing it never trips
-//!   Live Server into reloading the page; and never inside the
-//!   build output directory, so `cargo clean` cannot wipe it.
+//!   2026 — join them into one map; and his yes the same day —
+//!   move it out of the temp folder into Documents, where a disk
+//!   cleanup cannot wipe it). A word memory left in the temp
+//!   folder, the current directory, or beside the binary, from
+//!   before the move, is merged in with max-semantics and left
+//!   in place as a backup, never written again. The shared file
+//!   is outside the project folder, so a chat run writing it
+//!   never trips Live Server into reloading the page; and never
+//!   inside the build output directory, so `cargo clean` cannot
+//!   wipe it.
 //! - The word-memory format: `WORD_SOURCES`, `WORDS_HEARD`,
 //!   `WORD_TOTAL_<word>`, `WORD_FOLLOW_<word>` as
 //!   `follower:count,...`; sources joined with " | ".
@@ -172,7 +175,7 @@ pub const WORD_MEMORY_ENV: &str = "UQTN_WORD_MEMORY";
 /// The toddler's word-memory file.
 pub const WORD_MEMORY_FILENAME: &str = "word_memory.txt";
 
-/// The one shared word-memory file, in the system temp folder.
+/// The one shared word-memory file, in the Documents folder.
 /// The server already writes this name there (it sets
 /// `UQTN_WORD_MEMORY` to it for the kernel subprocess); the
 /// command line defaults to the same file, so the two paths
@@ -834,16 +837,73 @@ pub fn memory_block(set: &MemorySet, fluid: &mut DiracFluidFlow) -> String {
 /// load, the totals are trusted and `WORDS_HEARD` is recomputed
 /// from them — a mismatch is reported, never silently trusted.
 
+/// The folder the one shared word map lives in: the Documents
+/// folder — durable, outside the project folder, so a chat run
+/// writing it never trips Live Server into reloading the page,
+/// and a disk cleanup cannot wipe it the way the temp folder
+/// could. Resolved from the environment, in order:
+///
+/// 1. `OneDrive` + `Documents` — on his machine Documents
+///    lives under OneDrive, and the OneDrive folder is where
+///    the system says it is, never a guessed username or path.
+/// 2. `USERPROFILE\OneDrive\Documents` — the default OneDrive
+///    location, when the OneDrive variable itself is missing.
+/// 3. `USERPROFILE\Documents` — plain Documents on Windows.
+/// 4. `HOME\Documents` — Linux and macOS.
+///
+/// The lookup is a parameter so the resolution is testable
+/// without touching the process environment (tests run in
+/// parallel; the process env is shared). Returns `None` when
+/// no Documents folder exists anywhere — the caller falls back
+/// to the temp folder, so the kernel never fails for lack of
+/// one.
+fn resolve_documents_dir(get_env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    if let Some(onedrive) = get_env("OneDrive") {
+        let docs = PathBuf::from(&onedrive).join("Documents");
+        if docs.is_dir() {
+            return Some(docs);
+        }
+    }
+    if let Some(profile) = get_env("USERPROFILE") {
+        let onedrive_docs = PathBuf::from(&profile)
+            .join("OneDrive")
+            .join("Documents");
+        if onedrive_docs.is_dir() {
+            return Some(onedrive_docs);
+        }
+        let docs = PathBuf::from(&profile).join("Documents");
+        if docs.is_dir() {
+            return Some(docs);
+        }
+    }
+    if let Some(home) = get_env("HOME") {
+        let docs = PathBuf::from(&home).join("Documents");
+        if docs.is_dir() {
+            return Some(docs);
+        }
+    }
+    None
+}
+
+/// The Documents folder on this machine, or the temp folder
+/// when there is no Documents folder anywhere (the kernel must
+/// never fail for lack of one — the map still has to live
+/// somewhere, and the temp folder is the honest fallback).
+pub fn documents_dir() -> PathBuf {
+    resolve_documents_dir(&|k| std::env::var(k).ok())
+        .unwrap_or_else(|| std::env::temp_dir())
+}
+
 /// The one shared word-memory path: the env var when set, else
-/// the system temp folder. This is the ONLY place a word memory
+/// the Documents folder. This is the ONLY place a word memory
 /// is written — never the current directory, never beside the
 /// binary, never inside the project folder — so the command line
 /// and the server share one map, and a chat run writing it never
-/// trips Live Server into reloading the page. The temp folder
-/// here is the same one the server uses (`std::env::temp_dir`
-/// and Python's `tempfile.gettempdir` agree: the `TEMP`
-/// directory on Windows, `$TMPDIR` or `/tmp` elsewhere), so the
-/// server's explicit path and this default are the same file.
+/// trips Live Server into reloading the page. The Documents
+/// folder here is the same one the server computes (it passes
+/// the explicit path for the kernel subprocess), so the server's
+/// path and this default are the same file; when no Documents
+/// folder exists, both fall back to the temp folder together.
 pub fn shared_word_memory_path() -> PathBuf {
     if let Ok(v) = std::env::var(WORD_MEMORY_ENV) {
         let v = v.trim();
@@ -851,7 +911,7 @@ pub fn shared_word_memory_path() -> PathBuf {
             return PathBuf::from(v);
         }
     }
-    std::env::temp_dir().join(SHARED_WORD_MEMORY_FILENAME)
+    documents_dir().join(SHARED_WORD_MEMORY_FILENAME)
 }
 
 /// Find the word-memory file to read: the one shared map when
@@ -876,17 +936,26 @@ pub fn find_word_memory() -> Option<PathBuf> {
     legacy_word_memory_paths().into_iter().next()
 }
 
-/// The word-memory files from before the join: a
-/// `word_memory.txt` in the current directory or beside the
-/// kernel binary. These are backups now — the one shared map
-/// lives in the temp folder. The shared path itself is never
-/// legacy, even when the env var points at it.
+/// The word-memory files from before the move: the old shared
+/// map's home in the temp folder, then a `word_memory.txt` in
+/// the current directory or beside the kernel binary. The temp
+/// file holds everything learned since the join until the first
+/// run after this move merges it into Documents. These are
+/// backups now — the one shared map lives in Documents. The
+/// shared path itself is never legacy, even when the env var
+/// points at it — so on a machine with no Documents folder,
+/// where the shared map falls back to the temp folder, the temp
+/// file is the live map, not a legacy one.
 pub fn legacy_word_memory_paths() -> Vec<PathBuf> {
     let shared = shared_word_memory_path();
     let mut out: Vec<PathBuf> = Vec::new();
+    let old_shared = std::env::temp_dir().join(SHARED_WORD_MEMORY_FILENAME);
+    if old_shared.is_file() && old_shared != shared && !out.contains(&old_shared) {
+        out.push(old_shared);
+    }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let in_cwd = cwd.join(WORD_MEMORY_FILENAME);
-    if in_cwd.is_file() && in_cwd != shared {
+    if in_cwd.is_file() && in_cwd != shared && !out.contains(&in_cwd) {
         out.push(in_cwd);
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -2059,15 +2128,104 @@ mod tests {
     }
 
     #[test]
-    fn shared_word_memory_path_defaults_to_the_temp_folder() {
+    fn shared_word_memory_path_defaults_to_the_documents_folder() {
         // The default only applies when the env var is not set;
-        // when it is, the env var is the path by design.
+        // when it is, the env var is the path by design. The
+        // default is the resolved Documents folder — the temp
+        // folder only when no Documents folder exists anywhere.
         if std::env::var(WORD_MEMORY_ENV).is_err() {
             assert_eq!(
                 shared_word_memory_path(),
-                std::env::temp_dir().join(SHARED_WORD_MEMORY_FILENAME)
+                documents_dir().join(SHARED_WORD_MEMORY_FILENAME)
             );
         }
+    }
+
+    /// A fake environment for the Documents resolution: the
+    /// lookup the real code gets from `std::env`, without
+    /// touching the process environment (tests run in
+    /// parallel; the process env is shared).
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |k: &str| map.get(k).cloned()
+    }
+
+    #[test]
+    fn documents_dir_prefers_onedrive_documents() {
+        let dir = temp_dir("docs-onedrive");
+        let onedrive_docs = dir.join("OneDrive").join("Documents");
+        std::fs::create_dir_all(&onedrive_docs).unwrap();
+        let profile_docs = dir.join("Profile").join("Documents");
+        std::fs::create_dir_all(&profile_docs).unwrap();
+        let env = fake_env(&[
+            ("OneDrive", dir.join("OneDrive").to_str().unwrap()),
+            ("USERPROFILE", dir.join("Profile").to_str().unwrap()),
+        ]);
+        assert_eq!(resolve_documents_dir(&env), Some(onedrive_docs));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn documents_dir_falls_back_to_profile_onedrive_documents() {
+        let dir = temp_dir("docs-profile-onedrive");
+        let onedrive_docs = dir.join("Profile").join("OneDrive").join("Documents");
+        std::fs::create_dir_all(&onedrive_docs).unwrap();
+        let env = fake_env(&[("USERPROFILE", dir.join("Profile").to_str().unwrap())]);
+        assert_eq!(resolve_documents_dir(&env), Some(onedrive_docs));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn documents_dir_falls_back_to_profile_documents() {
+        let dir = temp_dir("docs-profile");
+        let profile_docs = dir.join("Profile").join("Documents");
+        std::fs::create_dir_all(&profile_docs).unwrap();
+        let env = fake_env(&[("USERPROFILE", dir.join("Profile").to_str().unwrap())]);
+        assert_eq!(resolve_documents_dir(&env), Some(profile_docs));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn documents_dir_falls_back_to_home_documents() {
+        let dir = temp_dir("docs-home");
+        let home_docs = dir.join("Home").join("Documents");
+        std::fs::create_dir_all(&home_docs).unwrap();
+        let env = fake_env(&[("HOME", dir.join("Home").to_str().unwrap())]);
+        assert_eq!(resolve_documents_dir(&env), Some(home_docs));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn documents_dir_returns_none_without_any_documents() {
+        let env = fake_env(&[]);
+        assert_eq!(resolve_documents_dir(&env), None);
+        let dir = temp_dir("docs-none");
+        let env = fake_env(&[
+            ("OneDrive", dir.join("NoOneDrive").to_str().unwrap()),
+            ("USERPROFILE", dir.join("NoProfile").to_str().unwrap()),
+            ("HOME", dir.join("NoHome").to_str().unwrap()),
+        ]);
+        assert_eq!(
+            resolve_documents_dir(&env),
+            None,
+            "a named folder that does not exist is not Documents"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_paths_never_include_the_shared_map() {
+        // The shared path itself is never legacy — even when
+        // the shared map falls back to the temp folder, a file
+        // there is the live map, not a backup.
+        let shared = shared_word_memory_path();
+        assert!(
+            !legacy_word_memory_paths().contains(&shared),
+            "the live map must never be listed as its own legacy backup"
+        );
     }
 
     #[test]
