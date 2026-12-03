@@ -184,6 +184,7 @@ mod nav_loop;
 mod dirac_fluid;
 mod central_brain;
 mod engine;
+mod word_ocean;
 
 // Krimoxous.AI live-feed analysis CLI (Part 2 port).
 // No arguments -> the original kernel demo, byte-for-byte behaviour.
@@ -316,6 +317,97 @@ fn main() {
         "fluid-demo" => dirac_fluid::demo(),
         "brain-demo" => central_brain::demo(),
         "engine-demo" => engine::demo(),
+        "toddler-demo" => word_ocean::demo(),
+        "learn" => {
+            // learn <url> — fetch the URL, feed its words as packets
+            // into the fluid under one topic (the host), and report
+            // what was heard. A fetch failure is reported honestly
+            // on stderr with exit code 1 — no text, no learning,
+            // nothing invented.
+            if args.len() != 2 {
+                eprintln!("usage: learn <url>");
+                std::process::exit(2);
+            }
+            let url = &args[1];
+            match word_ocean::fetch_text(url) {
+                Ok(text) => {
+                    let mut ocean = word_ocean::WordOcean::new();
+                    let words = ocean.learn_text(&text);
+                    let source = word_ocean::topic_for_url(url);
+                    let mut fluid = dirac_fluid::DiracFluidFlow::new(dirac_fluid::DEFAULT_VISCOSITY);
+                    word_ocean::feed_fluid(&mut fluid, &source, &words);
+                    println!("learned from {url}");
+                    println!("topic: {source}");
+                    println!("words heard: {}", ocean.words_heard());
+                    println!("distinct words: {}", ocean.distinct_words());
+                    let snap = fluid.snapshot(0.05);
+                    println!(
+                        "fluid: in {} packets, density {:.0}, continuity {}, coherence {:?}",
+                        snap.in_packets, snap.density, snap.continuity, snap.coherence
+                    );
+                    match fluid.mer(&source) {
+                        Some(m) => println!("fluid MER for {source}: {m:.4} (phi-sealed)"),
+                        None => println!("fluid MER for {source}: no read"),
+                    }
+                }
+                Err(e) => {
+                    eprintln!("learn: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "speak" => {
+            // speak <topic> [--from <url>] — one sentence from the
+            // topic word, walking the word map by the navigation
+            // rule only. The kernel holds no memory between runs, so
+            // the toddler learns in the same run: from --from <url>
+            // when given, otherwise from its first words (the
+            // built-in demo text) — and the report says which. A
+            // refusal goes to stderr with exit code 1 — never an
+            // invented word.
+            if args.len() < 2 {
+                eprintln!("usage: speak <topic> [--from <url>]");
+                std::process::exit(2);
+            }
+            let from = args
+                .windows(2)
+                .find(|w| w[0] == "--from")
+                .map(|w| w[1].as_str());
+            let mut ocean = word_ocean::WordOcean::new();
+            let heard_from: String;
+            match from {
+                Some(url) => match word_ocean::fetch_text(url) {
+                    Ok(text) => {
+                        ocean.learn_text(&text);
+                        heard_from = format!("the internet: {url}");
+                    }
+                    Err(e) => {
+                        eprintln!("speak: {e}");
+                        std::process::exit(1);
+                    }
+                },
+                None => {
+                    ocean.learn_text(word_ocean::DEMO_TEXT);
+                    heard_from = "the toddler's first words (built-in demo text — give --from <url> to learn from the internet)"
+                        .to_string();
+                }
+            }
+            match ocean.speak(&args[1]) {
+                Ok(rep) => {
+                    println!("heard from: {heard_from}");
+                    println!(
+                        "words heard: {} ({} distinct)",
+                        ocean.words_heard(),
+                        ocean.distinct_words()
+                    );
+                    print!("{}", rep.plain());
+                }
+                Err(e) => {
+                    eprintln!("speak: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         "ask" => {
             // ask <prompt> [--vision <text>] — one question through
             // the whole new system: fluid -> brain -> engine. The
@@ -436,7 +528,7 @@ fn main() {
             }
         }
         "help" | "--help" | "-h" => {
-            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | engine-demo | ask <prompt> [--vision <text>] | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
+            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | engine-demo | toddler-demo | learn <url> | speak <topic> [--from <url>] | ask <prompt> [--vision <text>] | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
         }
         other => {
             eprintln!("unknown subcommand: {} (try: help)", other);
