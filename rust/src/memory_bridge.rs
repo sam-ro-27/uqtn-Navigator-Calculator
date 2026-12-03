@@ -115,10 +115,17 @@
 //!   STALE (it predates the Dec 2 builds); a file dated on or
 //!   after that is reported as dated, still to be verified
 //!   against the present, never assumed current.
-//! - The word-memory path resolution order (env, current
-//!   directory, exe dir — the memory file is the toddler's
-//!   notebook, so it belongs where the work is run, not inside
-//!   the build output directory that `cargo clean` wipes).
+//! - The word-memory path: ONE shared map — the env var when
+//!   set, else the system temp folder
+//!   (`krimoxous_word_memory.txt`), read and written by both the
+//!   server path and the command line (GIVEN: his yes, Dec 3,
+//!   2026 — join them into one map). A word memory left in the
+//!   current directory or beside the binary, from before the
+//!   join, is merged in with max-semantics and left in place as
+//!   a backup, never written again. The shared file is outside
+//!   the project folder, so a chat run writing it never trips
+//!   Live Server into reloading the page; and never inside the
+//!   build output directory, so `cargo clean` cannot wipe it.
 //! - The word-memory format: `WORD_SOURCES`, `WORDS_HEARD`,
 //!   `WORD_TOTAL_<word>`, `WORD_FOLLOW_<word>` as
 //!   `follower:count,...`; sources joined with " | ".
@@ -164,6 +171,13 @@ pub const WORD_MEMORY_ENV: &str = "UQTN_WORD_MEMORY";
 
 /// The toddler's word-memory file.
 pub const WORD_MEMORY_FILENAME: &str = "word_memory.txt";
+
+/// The one shared word-memory file, in the system temp folder.
+/// The server already writes this name there (it sets
+/// `UQTN_WORD_MEMORY` to it for the kernel subprocess); the
+/// command line defaults to the same file, so the two paths
+/// share one map.
+pub const SHARED_WORD_MEMORY_FILENAME: &str = "krimoxous_word_memory.txt";
 
 /// Env var naming the corrections file (checked first).
 pub const WORD_CORRECTIONS_ENV: &str = "UQTN_WORD_CORRECTIONS";
@@ -820,10 +834,31 @@ pub fn memory_block(set: &MemorySet, fluid: &mut DiracFluidFlow) -> String {
 /// load, the totals are trusted and `WORDS_HEARD` is recomputed
 /// from them — a mismatch is reported, never silently trusted.
 
-/// Find an existing word-memory file: env var first, then the
-/// current directory (where the work is run), then beside the
-/// kernel binary. First existing file wins; `None` when the
-/// toddler has remembered nothing yet.
+/// The one shared word-memory path: the env var when set, else
+/// the system temp folder. This is the ONLY place a word memory
+/// is written — never the current directory, never beside the
+/// binary, never inside the project folder — so the command line
+/// and the server share one map, and a chat run writing it never
+/// trips Live Server into reloading the page. The temp folder
+/// here is the same one the server uses (`std::env::temp_dir`
+/// and Python's `tempfile.gettempdir` agree: the `TEMP`
+/// directory on Windows, `$TMPDIR` or `/tmp` elsewhere), so the
+/// server's explicit path and this default are the same file.
+pub fn shared_word_memory_path() -> PathBuf {
+    if let Ok(v) = std::env::var(WORD_MEMORY_ENV) {
+        let v = v.trim();
+        if !v.is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    std::env::temp_dir().join(SHARED_WORD_MEMORY_FILENAME)
+}
+
+/// Find the word-memory file to read: the one shared map when
+/// it exists, else a legacy file from before the join (the
+/// current directory, then beside the kernel binary) — the
+/// caller loads it, and the next save moves it into the shared
+/// map. `None` when the toddler has remembered nothing yet.
 pub fn find_word_memory() -> Option<PathBuf> {
     if let Ok(v) = std::env::var(WORD_MEMORY_ENV) {
         let v = v.trim();
@@ -834,39 +869,175 @@ pub fn find_word_memory() -> Option<PathBuf> {
             }
         }
     }
+    let shared = shared_word_memory_path();
+    if shared.is_file() {
+        return Some(shared);
+    }
+    legacy_word_memory_paths().into_iter().next()
+}
+
+/// The word-memory files from before the join: a
+/// `word_memory.txt` in the current directory or beside the
+/// kernel binary. These are backups now — the one shared map
+/// lives in the temp folder. The shared path itself is never
+/// legacy, even when the env var points at it.
+pub fn legacy_word_memory_paths() -> Vec<PathBuf> {
+    let shared = shared_word_memory_path();
+    let mut out: Vec<PathBuf> = Vec::new();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let in_cwd = cwd.join(WORD_MEMORY_FILENAME);
-    if in_cwd.is_file() {
-        return Some(in_cwd);
+    if in_cwd.is_file() && in_cwd != shared {
+        out.push(in_cwd);
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let beside = dir.join(WORD_MEMORY_FILENAME);
-            if beside.is_file() {
-                return Some(beside);
+            if beside.is_file() && beside != shared && !out.contains(&beside) {
+                out.push(beside);
             }
         }
     }
-    None
+    out
 }
 
-/// Where a new word-memory file goes: the env var when set, the
-/// file already remembered when one exists, else the current
-/// directory. Never inside the build output directory — `cargo
-/// clean` must not wipe the toddler's memory.
+/// Where a word-memory file goes: the one shared map, always.
+/// Never the current directory, never beside the binary, never
+/// inside the project folder — a chat run saving here must not
+/// trip Live Server into reloading the page. Never inside the
+/// build output directory either — `cargo clean` must not wipe
+/// the toddler's memory.
 pub fn word_memory_path_for_save() -> PathBuf {
-    if let Ok(v) = std::env::var(WORD_MEMORY_ENV) {
-        let v = v.trim();
-        if !v.is_empty() {
-            return PathBuf::from(v);
+    shared_word_memory_path()
+}
+
+/// Merge the legacy word memories into the ocean, with
+/// max-semantics: for every word and follower pair, the larger
+/// count stands. The move, not a re-hearing — merging the same
+/// legacy file twice changes nothing, so the join never doubles
+/// a count and it is safe to run on every load. Returns the
+/// legacy files merged and whether any word was actually added
+/// (so callers only report the join when something moved).
+/// A legacy file that cannot be read is warned on stderr and
+/// skipped — it is a backup, not the live map; a bad backup
+/// must not stop the run. The legacy files are left in place
+/// as backups, never written again. A corrections file beside
+/// a legacy memory is carried into the shared corrections file
+/// the same way, so a word Sam already marked wrong stays
+/// marked after the move. (UNVERIFIED choice — his seat: the
+/// join merges by max, it never adds the two maps' counts
+/// together; and a legacy file that cannot be read is skipped
+/// with a warning, not a failed run.)
+pub fn merge_legacy_word_memory(
+    ocean: &mut WordOcean,
+    sources: &mut Vec<String>,
+) -> (Vec<PathBuf>, bool) {
+    let shared_corr = corrections_path_for(Some(&shared_word_memory_path()));
+    merge_legacy_word_memory_from(
+        &legacy_word_memory_paths(),
+        &shared_corr,
+        ocean,
+        sources,
+    )
+}
+
+/// The merge with the paths and the corrections target given
+/// outright — the half `merge_legacy_word_memory` discovers.
+/// Kept separate so the join is testable without depending on
+/// the process's working directory or binary location.
+pub fn merge_legacy_word_memory_from(
+    legacy_paths: &[PathBuf],
+    shared_corrections: &Path,
+    ocean: &mut WordOcean,
+    sources: &mut Vec<String>,
+) -> (Vec<PathBuf>, bool) {
+    let mut merged: Vec<PathBuf> = Vec::new();
+    let mut added = false;
+    for legacy in legacy_paths {
+        match load_word_memory(legacy) {
+            Ok((other, load)) => {
+                let before = (ocean.words_heard(), ocean.distinct_words());
+                ocean.merge_max(&other);
+                for s in load.sources {
+                    if !sources.iter().any(|x| x == &s) {
+                        sources.push(s);
+                    }
+                }
+                if (ocean.words_heard(), ocean.distinct_words()) != before {
+                    added = true;
+                }
+                merged.push(legacy.clone());
+                // A corrections file beside the legacy memory
+                // joins the shared corrections file — word for
+                // word, never twice.
+                let legacy_corr = legacy.with_file_name(WORD_CORRECTIONS_FILENAME);
+                if legacy_corr.is_file() {
+                    match load_corrections(&legacy_corr) {
+                        Ok(words) => {
+                            for w in words {
+                                if let Err(e) = record_correction(shared_corrections, &w) {
+                                    eprintln!(
+                                        "word memory: could not carry the correction {w} to the shared file ({e})"
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => eprintln!(
+                            "word memory: legacy corrections at {} could not be read ({e}) — skipped",
+                            legacy_corr.display()
+                        ),
+                    }
+                }
+            }
+            Err(e) => eprintln!(
+                "word memory: legacy file at {} could not be read ({e}) — skipped",
+                legacy.display()
+            ),
         }
     }
-    if let Some(p) = find_word_memory() {
-        return p;
-    }
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(WORD_MEMORY_FILENAME)
+    (merged, added)
+}
+
+/// What loading the one shared word map found.
+pub struct SharedWordMemory {
+    /// The map: the shared file's words, with the legacy files
+    /// merged in.
+    pub ocean: WordOcean,
+    /// Sources the map was built from, as recorded.
+    pub sources: Vec<String>,
+    /// Legacy files merged into this load, if any.
+    pub migrated_from: Vec<PathBuf>,
+    /// Whether the merge actually added any word.
+    pub migration_added_words: bool,
+    /// The shared file existed and was read.
+    pub had_shared_file: bool,
+}
+
+/// Load the one shared word map for a run: the shared file when
+/// it exists, else a fresh map — and in both cases the legacy
+/// files are merged in, so not one word is lost. An unreadable
+/// SHARED file is an honest error (the live map is never
+/// silently dropped — the caller decides, as `learn` refuses
+/// and `ask` warns); an unreadable legacy file is warned and
+/// skipped inside the merge, never an error here. This load
+/// never writes the map itself — the caller's save persists
+/// it.
+pub fn load_shared_word_memory() -> Result<SharedWordMemory, String> {
+    let shared = shared_word_memory_path();
+    let (mut ocean, mut sources, had_shared_file) = if shared.is_file() {
+        let (ocean, load) = load_word_memory(&shared)?;
+        (ocean, load.sources, true)
+    } else {
+        (WordOcean::new(), Vec::new(), false)
+    };
+    let (migrated_from, migration_added_words) =
+        merge_legacy_word_memory(&mut ocean, &mut sources);
+    Ok(SharedWordMemory {
+        ocean,
+        sources,
+        migrated_from,
+        migration_added_words,
+        had_shared_file,
+    })
 }
 
 // ---------------------------------------------------------------------
@@ -885,10 +1056,9 @@ pub fn word_memory_path_for_save() -> PathBuf {
 
 /// Where the corrections file lives: the env var when set, else
 /// beside the word-memory file the run actually loaded, else
-/// beside where a new word memory would be saved. The
-/// corrections sit with the map they correct, so the server
-/// path (word memory in the temp folder) and the command-line
-/// path (word memory beside the work) each keep their own.
+/// beside where a new word memory would be saved. Callers pass
+/// the shared map's path after the join, so there is one
+/// corrections file beside the one shared map.
 pub fn corrections_path_for(loaded_word_memory: Option<&Path>) -> PathBuf {
     if let Ok(v) = std::env::var(WORD_CORRECTIONS_ENV) {
         let v = v.trim();
@@ -1885,6 +2055,151 @@ mod tests {
             setup.ocean.speak("the").is_ok(),
             "the toddler still speaks from what is left"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shared_word_memory_path_defaults_to_the_temp_folder() {
+        // The default only applies when the env var is not set;
+        // when it is, the env var is the path by design.
+        if std::env::var(WORD_MEMORY_ENV).is_err() {
+            assert_eq!(
+                shared_word_memory_path(),
+                std::env::temp_dir().join(SHARED_WORD_MEMORY_FILENAME)
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_merge_keeps_every_word_and_never_doubles() {
+        let dir = temp_dir("legacy-join");
+        // The legacy map: the book as the command line knew it.
+        let legacy_dir = dir.join("legacy");
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_path = legacy_dir.join(WORD_MEMORY_FILENAME);
+        let mut legacy = WordOcean::new();
+        legacy.learn_text("how are you how are you zebra xylophone");
+        save_word_memory(
+            &legacy_path,
+            &legacy,
+            &["https://example.com/book.txt".to_string()],
+        )
+        .unwrap();
+        // A corrections file beside it: "sun" was marked wrong.
+        let legacy_corr = legacy_path.with_file_name(WORD_CORRECTIONS_FILENAME);
+        record_correction(&legacy_corr, "sun").unwrap();
+        // The shared map, as the server path knew it: fewer
+        // words of the same sentences.
+        let mut shared = WordOcean::new();
+        shared.learn_text("how are you");
+        let mut sources = vec!["conversation".to_string()];
+        let shared_corr = dir.join("shared").join(WORD_CORRECTIONS_FILENAME);
+        let (merged, added) = merge_legacy_word_memory_from(
+            &[legacy_path.clone()],
+            &shared_corr,
+            &mut shared,
+            &mut sources,
+        );
+        assert_eq!(merged, vec![legacy_path.clone()]);
+        assert!(added, "the legacy words were not all in the shared map");
+        assert_eq!(shared.total_of("how"), 2, "the larger count stands");
+        assert_eq!(shared.total_of("are"), 2);
+        assert_eq!(shared.total_of("you"), 2);
+        assert_eq!(
+            shared.total_of("zebra"),
+            1,
+            "a word only the legacy map heard joins it"
+        );
+        assert_eq!(shared.total_of("xylophone"), 1);
+        assert_eq!(shared.words_heard(), 8, "the totals add to the words heard");
+        assert_eq!(shared.distinct_words(), 5);
+        assert!(
+            sources.contains(&"https://example.com/book.txt".to_string()),
+            "the legacy source joins the sources"
+        );
+        // The correction came along: "sun" stands marked wrong
+        // in the shared corrections file.
+        assert_eq!(
+            load_corrections(&shared_corr).unwrap(),
+            vec!["sun".to_string()]
+        );
+        // Merging the same legacy file again changes nothing.
+        let (merged_again, added_again) = merge_legacy_word_memory_from(
+            &[legacy_path.clone()],
+            &shared_corr,
+            &mut shared,
+            &mut sources,
+        );
+        assert_eq!(merged_again, vec![legacy_path]);
+        assert!(!added_again, "a second merge must add nothing");
+        assert_eq!(shared.words_heard(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_merge_skips_a_file_it_cannot_read() {
+        let dir = temp_dir("legacy-missing");
+        let mut ocean = WordOcean::new();
+        ocean.learn_text("how are you");
+        let mut sources = Vec::new();
+        let missing = dir.join("no-such-memory.txt");
+        let shared_corr = dir.join(WORD_CORRECTIONS_FILENAME);
+        let (merged, added) = merge_legacy_word_memory_from(
+            &[missing],
+            &shared_corr,
+            &mut ocean,
+            &mut sources,
+        );
+        assert!(merged.is_empty(), "nothing merged from a file that is not there");
+        assert!(!added);
+        assert_eq!(ocean.words_heard(), 3, "the ocean is untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn correcting_one_word_does_not_resurrect_another() {
+        // The exact sequence the `correct` command runs: the
+        // shared map has already had "waaa" corrected out of
+        // it, but the legacy file still holds "waaa" — merging
+        // it back in must not resurrect the word, because the
+        // corrections stand over the merged map before anything
+        // is saved.
+        let dir = temp_dir("correct-no-resurrect");
+        let legacy_dir = dir.join("legacy");
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_path = legacy_dir.join(WORD_MEMORY_FILENAME);
+        let mut legacy = WordOcean::new();
+        legacy.learn_text("waaa waab waac");
+        save_word_memory(&legacy_path, &legacy, &[]).unwrap();
+        // "waaa" was already marked wrong, in the shared file.
+        let shared_corr = dir.join("shared").join(WORD_CORRECTIONS_FILENAME);
+        record_correction(&shared_corr, "waaa").unwrap();
+        // The shared map as it stands: "waaa" already out,
+        // "waab" still in.
+        let mut shared = WordOcean::new();
+        shared.learn_text("waab waac");
+        let mut sources = Vec::new();
+        // The join merges the legacy file — "waaa" comes back in.
+        let (merged, _) = merge_legacy_word_memory_from(
+            &[legacy_path],
+            &shared_corr,
+            &mut shared,
+            &mut sources,
+        );
+        assert_eq!(merged.len(), 1);
+        assert!(shared.known("waaa"), "the merge brings the corrected word back in");
+        // The corrections stand over the merged map, before saving.
+        let corrections = load_corrections(&shared_corr).unwrap();
+        apply_corrections(&mut shared, &corrections);
+        assert!(!shared.known("waaa"), "the correction takes it back out");
+        // Now correct "waab": it goes out too, and "waaa" stays out.
+        assert!(shared.remove_word("waab"));
+        let shared_path = dir.join("shared").join(WORD_MEMORY_FILENAME);
+        save_word_memory(&shared_path, &shared, &[]).unwrap();
+        let (reloaded, _) = load_word_memory(&shared_path).unwrap();
+        assert!(!reloaded.known("waaa"), "correcting waab must not resurrect waaa");
+        assert!(!reloaded.known("waab"));
+        assert!(reloaded.known("waac"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -264,33 +264,40 @@ struct ConversationOcean {
 }
 
 fn load_conversation_ocean() -> ConversationOcean {
-    match memory_bridge::find_word_memory() {
-        Some(path) => match memory_bridge::load_word_memory(&path) {
-            Ok((ocean, load)) => ConversationOcean {
-                ocean,
-                sources: load.sources,
-                can_save: true,
-                loaded_from: Some(path),
-            },
-            Err(e) => {
-                eprintln!(
-                    "ask: word memory at {} could not be read ({e}) — this run's words are heard but will not survive",
-                    path.display()
-                );
-                ConversationOcean {
-                    ocean: word_ocean::WordOcean::new(),
-                    sources: Vec::new(),
-                    can_save: false,
-                    loaded_from: Some(path),
-                }
+    // One shared map: the shared file when it exists, else a
+    // fresh map — and in both cases the legacy files merge in,
+    // so not one word is lost. The save at the end of the run
+    // persists the join to the shared file.
+    match memory_bridge::load_shared_word_memory() {
+        Ok(shared) => {
+            if shared.migration_added_words {
+                let from = shared
+                    .migrated_from
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                eprintln!("ask: joined the old word memory into the shared map from {from} — nothing lost");
             }
-        },
-        None => ConversationOcean {
-            ocean: word_ocean::WordOcean::new(),
-            sources: Vec::new(),
-            can_save: true,
-            loaded_from: None,
-        },
+            ConversationOcean {
+                ocean: shared.ocean,
+                sources: shared.sources,
+                can_save: true,
+                loaded_from: Some(memory_bridge::shared_word_memory_path()),
+            }
+        }
+        Err(e) => {
+            eprintln!(
+                "ask: word memory at {} could not be read ({e}) — this run's words are heard but will not survive",
+                memory_bridge::shared_word_memory_path().display()
+            );
+            ConversationOcean {
+                ocean: word_ocean::WordOcean::new(),
+                sources: Vec::new(),
+                can_save: false,
+                loaded_from: Some(memory_bridge::shared_word_memory_path()),
+            }
+        }
     }
 }
 
@@ -499,6 +506,26 @@ fn answer_run(question: &str, from: Option<&str>) -> Result<String, String> {
     // labelled as such.
     let memory_path = memory_bridge::find_word_memory();
     let mut setup = memory_bridge::setup_speak_ocean(memory_path.as_deref(), from)?;
+    // The join: the setup may have loaded the shared map while
+    // the old spot still holds words — merge them in, so the
+    // answer speaks from the whole map, not half of it. When
+    // the merge added words, the shared corrections stand over
+    // them again (a word Sam marked wrong stays out even when
+    // the old spot just taught it again).
+    let (migrated, _) = memory_bridge::merge_legacy_word_memory(
+        &mut setup.ocean,
+        &mut setup.sources,
+    );
+    if !migrated.is_empty() {
+        match memory_bridge::load_corrections(
+            &memory_bridge::corrections_path_for(Some(
+                &memory_bridge::shared_word_memory_path(),
+            )),
+        ) {
+            Ok(corrections) => memory_bridge::apply_corrections(&mut setup.ocean, &corrections),
+            Err(e) => eprintln!("answer: {e} — speaking without the corrections this run"),
+        }
+    }
     let memory = memory_bridge::load_memory_for_run();
     // The conversation teaches: the question's words enter the
     // map before the answer is picked, so the toddler answers
@@ -789,31 +816,32 @@ fn main() {
                         None => println!("fluid MER for {source}: no read"),
                     }
                     // Persist what was heard, so the toddler
-                    // remembers across runs: load the saved map
-                    // first and merge this run's words into it. A
-                    // saved map that exists but cannot be read
-                    // stops the learn rather than being overwritten
-                    // — the toddler's memory is not destroyed
-                    // silently.
+                    // remembers across runs: load the shared map
+                    // first (the legacy files merge in) and merge
+                    // this run's words into it. A shared map that
+                    // exists but cannot be read stops the learn
+                    // rather than being overwritten — the
+                    // toddler's memory is not destroyed silently.
                     let save_path = memory_bridge::word_memory_path_for_save();
                     let mut saved_ocean;
                     let mut sources: Vec<String>;
-                    match memory_bridge::find_word_memory() {
-                        Some(existing) => {
-                            match memory_bridge::load_word_memory(&existing) {
-                                Ok((o, load)) => {
-                                    saved_ocean = o;
-                                    sources = load.sources;
-                                }
-                                Err(e) => {
-                                    eprintln!("learn: existing word memory at {} could not be read ({e}) — refusing to overwrite it; this run's words were heard but NOT saved", existing.display());
-                                    std::process::exit(1);
-                                }
+                    match memory_bridge::load_shared_word_memory() {
+                        Ok(shared) => {
+                            if shared.migration_added_words {
+                                let from = shared
+                                    .migrated_from
+                                    .iter()
+                                    .map(|p| p.display().to_string())
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                println!("joined the old word memory into the shared map from {from} — nothing lost");
                             }
+                            saved_ocean = shared.ocean;
+                            sources = shared.sources;
                         }
-                        None => {
-                            saved_ocean = word_ocean::WordOcean::new();
-                            sources = Vec::new();
+                        Err(e) => {
+                            eprintln!("learn: shared word memory at {} could not be read ({e}) — refusing to overwrite it; this run's words were heard but NOT saved", memory_bridge::shared_word_memory_path().display());
+                            std::process::exit(1);
                         }
                     }
                     saved_ocean.learn_words(&words);
@@ -948,6 +976,23 @@ fn main() {
                                 "  note: WORDS_HEARD says {claim} but the totals add to {actual} — trusting the totals"
                             );
                         }
+                        // The old spots, when any are still
+                        // there: backups, no longer written.
+                        // The one shared map is the temp folder;
+                        // a file at the old spot joins it the
+                        // next time a run saves.
+                        for legacy in memory_bridge::legacy_word_memory_paths() {
+                            if legacy == p {
+                                println!(
+                                    "  note: this is the old spot — it joins the shared map the next time a run saves"
+                                );
+                            } else {
+                                println!(
+                                    "  legacy word memory at {} — the old spot, kept as a backup; its words join the shared map the next time a run saves",
+                                    legacy.display()
+                                );
+                            }
+                        }
                     }
                     Err(e) => println!(
                         "word memory: {} exists but could not be read ({e})",
@@ -978,9 +1023,11 @@ fn main() {
                 std::process::exit(2);
             }
             let word = &words[0];
-            let mem_path = memory_bridge::find_word_memory();
+            // The mark goes in the one shared corrections file,
+            // beside the shared map — never beside a legacy file.
+            let shared_path = memory_bridge::shared_word_memory_path();
             let corr_path =
-                memory_bridge::corrections_path_for(mem_path.as_deref());
+                memory_bridge::corrections_path_for(Some(&shared_path));
             match memory_bridge::record_correction(&corr_path, word) {
                 Ok(true) => println!(
                     "\"{word}\" is marked wrong — the toddler will not say it."
@@ -993,42 +1040,70 @@ fn main() {
                     std::process::exit(1);
                 }
             }
-            match mem_path {
-                Some(p) => match memory_bridge::load_word_memory(&p) {
-                    Ok((mut ocean, load)) => {
-                        if ocean.remove_word(word) {
-                            match memory_bridge::save_word_memory(
-                                &memory_bridge::word_memory_path_for_save(),
-                                &ocean,
-                                &load.sources,
-                            ) {
-                                Ok(_) => {
-                                    println!("taken out of what it remembers.")
-                                }
-                                Err(e) => eprintln!(
-                                    "correct: {e} — the mark stands, but the saved map could not be rewritten"
-                                ),
+            match memory_bridge::load_shared_word_memory() {
+                Ok(shared) => {
+                    if !shared.had_shared_file && shared.migrated_from.is_empty() {
+                        println!("nothing remembered yet — the mark stands for anything it hears next.");
+                    } else {
+                        let mut ocean = shared.ocean;
+                        // Whether this word was in what it
+                        // remembers — asked before the
+                        // corrections below, which may take it
+                        // out first.
+                        let was_there = ocean.known(word);
+                        // The join may have just brought back a
+                        // word Sam already marked wrong — the old
+                        // spot still holds it. His corrections
+                        // stand over the merged map before
+                        // anything is saved, or correcting one
+                        // word would resurrect another.
+                        match memory_bridge::load_corrections(&corr_path) {
+                            Ok(corrections) => {
+                                memory_bridge::apply_corrections(&mut ocean, &corrections)
                             }
-                        } else {
-                            println!("it was not in what it remembers — the mark stands for anything it hears next.");
+                            Err(e) => {
+                                eprintln!("correct: {e} — refusing to rewrite the map without the corrections; the mark stands");
+                                std::process::exit(1);
+                            }
+                        }
+                        // Take this word out — and save whenever
+                        // the map was loaded, whether this word
+                        // or the corrections above did the
+                        // taking-out: the save is what writes the
+                        // filtered map back, and skipping it
+                        // would leave the word in the saved file.
+                        ocean.remove_word(word);
+                        match memory_bridge::save_word_memory(
+                            &memory_bridge::word_memory_path_for_save(),
+                            &ocean,
+                            &shared.sources,
+                        ) {
+                            Ok(_) => {
+                                if was_there {
+                                    println!("taken out of what it remembers.")
+                                } else {
+                                    println!("it was not in what it remembers — the mark stands for anything it hears next.");
+                                }
+                            }
+                            Err(e) => eprintln!(
+                                "correct: {e} — the mark stands, but the saved map could not be rewritten"
+                            ),
                         }
                     }
-                    Err(e) => eprintln!(
-                        "correct: word memory at {} could not be read ({e}) — the mark stands, the saved map is untouched",
-                        p.display()
-                    ),
-                },
-                None => {
-                    println!("nothing remembered yet — the mark stands for anything it hears next.")
                 }
+                Err(e) => eprintln!(
+                    "correct: word memory at {} could not be read ({e}) — the mark stands, the saved map is untouched",
+                    shared_path.display()
+                ),
             }
         }
         "corrections" => {
             // corrections — the words Sam has marked wrong, so
-            // he can see what the toddler knows not to say.
-            let mem_path = memory_bridge::find_word_memory();
-            let corr_path =
-                memory_bridge::corrections_path_for(mem_path.as_deref());
+            // he can see what the toddler knows not to say. One
+            // shared corrections file, beside the shared map.
+            let corr_path = memory_bridge::corrections_path_for(Some(
+                &memory_bridge::shared_word_memory_path(),
+            ));
             match memory_bridge::load_corrections(&corr_path) {
                 Ok(words) => {
                     if words.is_empty() {

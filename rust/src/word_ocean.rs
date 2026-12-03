@@ -522,6 +522,35 @@ impl WordOcean {
         }
     }
 
+    /// Merge another ocean's counts in with max-semantics: for
+    /// every word and follower pair, the larger count stands.
+    /// The move, not a re-hearing — merging the same ocean twice
+    /// changes nothing, so joining two maps never doubles a
+    /// count. `words_heard` is recomputed from the totals, so
+    /// the map stays consistent. A word with followers but no
+    /// total still registers, at 0 total, as `merge_counts` does.
+    /// (UNVERIFIED choice — his seat: the join merges by max,
+    /// it never adds the two maps' counts together.)
+    pub fn merge_max(&mut self, other: &WordOcean) {
+        for (word, total) in other.all_totals() {
+            let entry = self.totals.entry(word).or_insert(0);
+            if total > *entry {
+                *entry = total;
+            }
+        }
+        for (word, followers) in other.all_followers() {
+            self.totals.entry(word.clone()).or_insert(0);
+            let entry = self.map.entry(word).or_default();
+            for (f, c) in followers {
+                let e = entry.entry(f).or_insert(0);
+                if c > *e {
+                    *e = c;
+                }
+            }
+        }
+        self.words_heard = self.totals.values().sum();
+    }
+
     /// Take a word out of everything the toddler has heard: its
     /// total, its own followers, and every path that led to it
     /// from another word. `words_heard` falls by the word's total,
@@ -938,5 +967,45 @@ mod tests {
         assert_eq!(topic_for_url("https://raw.githubusercontent.com/x/y"), "raw.githubusercontent.com");
         assert_eq!(topic_for_url("https://example.com:8080/a"), "example.com");
         assert_eq!(topic_for_url(""), "internet");
+    }
+
+    #[test]
+    fn merge_max_keeps_the_larger_count_and_never_doubles() {
+        // Two maps that overlap: the shared one heard "how are
+        // you" once, the legacy one heard it twice and also
+        // heard "zebra xylophone". The join keeps the larger
+        // count for every word and follower — and merging the
+        // same legacy map a second time changes nothing.
+        let mut shared = WordOcean::new();
+        shared.learn_text("how are you");
+        let mut legacy = WordOcean::new();
+        legacy.learn_text("how are you how are you zebra xylophone");
+        assert_eq!(legacy.total_of("how"), 2);
+        assert_eq!(legacy.total_of("zebra"), 1);
+        shared.merge_max(&legacy);
+        assert_eq!(shared.total_of("how"), 2, "the larger count stands");
+        assert_eq!(shared.total_of("are"), 2);
+        assert_eq!(shared.total_of("you"), 2);
+        assert_eq!(shared.total_of("zebra"), 1, "a word only the legacy map heard joins it");
+        assert_eq!(shared.total_of("xylophone"), 1);
+        assert_eq!(shared.words_heard(), 8, "the totals add to the words heard");
+        assert_eq!(shared.distinct_words(), 5);
+        // The follower pairs merge the same way: "how" leads to
+        // "are" twice in the legacy map, once in the shared one.
+        let before = (shared.words_heard(), shared.distinct_words());
+        shared.merge_max(&legacy);
+        assert_eq!(
+            (shared.words_heard(), shared.distinct_words()),
+            before,
+            "merging the same map twice changes nothing"
+        );
+        // And a word the shared map heard more of is not pulled
+        // down by the legacy map's smaller count.
+        let mut richer = WordOcean::new();
+        richer.learn_text("sun sun sun");
+        let mut poorer = WordOcean::new();
+        poorer.learn_text("sun");
+        richer.merge_max(&poorer);
+        assert_eq!(richer.total_of("sun"), 3, "max never pulls a count down");
     }
 }
