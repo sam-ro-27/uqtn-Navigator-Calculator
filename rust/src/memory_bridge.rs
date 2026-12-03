@@ -5,38 +5,68 @@
 //! kernel held no memory between runs — `learn` and `speak` as
 //! separate runs shared nothing — so the brain could not remember
 //! what it had heard, and could not talk about the project it
-//! serves. This module wires Sam's own portable continuity packet
-//! (`memory_bridge.txt`) into the kernel, and persists the
-//! toddler's learned words in the same plain KEY=VALUE format
-//! `memory.py` uses, so the Python and Rust sides agree on the
-//! format. No model, no tokens, no Ollama anywhere in this module.
+//! serves. This module wires Sam's own memory files into the
+//! kernel, and persists the toddler's learned words in the same
+//! plain KEY=VALUE format `memory.py` uses, so the Python and Rust
+//! sides agree on the format. No model, no tokens, no Ollama
+//! anywhere in this module.
+//!
+//! THE MEMORY SET — two kinds of file, one merged memory:
+//! - `memory_bridge.txt` — the portable continuity packet, the
+//!   bridge. It holds the bridge TWICE (once as `key=value`
+//!   lines, once as `- key: value` bullets); both formats are
+//!   read. Generated 2026-08-17.
+//! - The standing trio `memory.py` loads from one directory:
+//!   `core_memory.txt` (the standing core — identity, equation,
+//!   daemons), `active_state.txt` (the current state — focus,
+//!   build, targets), `session_delta.txt` (the latest session
+//!   handoff — what the last session did, its open question).
+//!   Sam's words (Dec 2, 2026): "i forgot this one also" — the
+//!   core was uploaded after the bridge build, and the trio are
+//!   designed in now so no third build round is needed.
+//!
+//! MERGE ORDER (UNVERIFIED choice, my rule — his seat): the
+//! first occurrence of a key wins, in this order —
+//! core > active > delta > bridge packet > bridge scaffold.
+//! Why: the trio are the living source files `memory.py` loads
+//! at runtime; the bridge is a generated snapshot (2026-08-17)
+//! made from them. The active state's content also describes a
+//! more advanced build than the packet ("Integrated offline
+//! Navigator ... verified independently" vs the packet's
+//! "lightweight recall layer for session continuity"), so the
+//! living files beat the snapshot. The bridge still contributes
+//! everything the trio lack (project name, identifier, the
+//! generation date, the scaffold's extra keys) — the merge is
+//! additive, and every duplicate key's winner is recorded and
+//! printed, so Sam can rule the order the other way. Within the
+//! bridge, the generated packet beats the older scaffold
+//! (2026-08-11), as before. Keys compare case-insensitively.
+//! A key that appears only in a later file is still found.
 //!
 //! WHAT THIS MODULE DOES:
-//! - Reads the bridge file and parses it into key-value memory.
-//!   The file holds the bridge TWICE — once as `key=value` lines,
-//!   once as `- key: value` bullets — and both formats are read.
-//!   Duplicate keys dedupe first-wins (UNVERIFIED choice, my
-//!   rule — his seat): the first block is the generated packet
-//!   (`generated_at` 2026-08-17) and the second block is the older
-//!   scaffold (session delta `last_updated` 2026-08-11), so the
-//!   first occurrence is the newer fact. Keys compare
-//!   case-insensitively (`CURRENT_FOCUS` and `current_focus` are
-//!   the same key); a key that appears only in the second block
-//!   is still found. Section headers, blank lines, and `#`
-//!   comments are ignored; a line with no usable key/value is
-//!   skipped and counted, never fatal.
+//! - Reads the bridge and the trio into one key-value memory.
+//!   Section headers, blank lines, and `#` comments are ignored;
+//!   a line with no usable key/value is skipped and counted,
+//!   never fatal.
 //! - Resolves the bridge path the way the server resolves the
 //!   kernel exe: env var `UQTN_MEMORY_BRIDGE` first, else
 //!   `memory_bridge.txt` beside the kernel binary, else
-//!   `memory_bridge.txt` in the current directory. First existing
-//!   file wins. A missing bridge is reported honestly — no memory
-//!   loaded, nothing invented — never a faked bridge.
-//! - Feeds the bridge into the fluid as packets under topic
-//!   "memory" (one packet per fact, characters split evenly
-//!   across the legs, the same as `ask`), and prints the bridge's
+//!   `memory_bridge.txt` in the current directory. The trio
+//!   resolve from the same directory as the bridge when one is
+//!   found (they are a set — `memory.py` loads them from one
+//!   directory), else beside the kernel binary, else the current
+//!   directory; each trio file also has its own env var
+//!   (`UQTN_CORE_MEMORY`, `UQTN_ACTIVE_STATE`,
+//!   `UQTN_SESSION_DELTA`), checked first. First existing file
+//!   wins, per file. A missing file is reported honestly — no
+//!   memory faked from it — never a faked file.
+//! - Feeds the merged memory into the fluid as packets under
+//!   topic "memory" (one packet per fact, characters split
+//!   evenly across the legs, the same as `ask`), and prints the
 //!   key facts — project name, identifier Navigator, current
-//!   focus, current build — in the brain's first look, so the
-//!   brain can speak from what it remembers.
+//!   focus, current build — in the brain's first look, with the
+//!   file each fact came from beside it, so the brain can speak
+//!   from what it remembers.
 //! - Persists the toddler's word map in `word_memory.txt`, in
 //!   `memory.py`'s plain KEY=VALUE format. `learn` merges new
 //!   words into the saved map and writes it back; `speak` loads
@@ -44,29 +74,47 @@
 //!   remembered map always takes precedence over a fresh fetch —
 //!   never silently mixed: when both exist, the fetch is not run
 //!   and the report says so.
-//! - Does NOT rewrite, refresh, or "update" the bridge content.
-//!   Sam owns the bridge; this module only reads it.
+//! - Does NOT rewrite, refresh, or "update" any of the user's
+//!   memory files. Sam owns them; this module only reads them.
 //!
 //! STALENESS — read this first (GIVEN, from the build record):
-//! the bridge packet was generated 2026-08-17. It predates the
-//! Dirac stack, the ocean runs, the VALIDATED ruling, and the Dec
-//! 2 builds (fluid, brain, engine, wiring, toddler). Its facts
-//! are the bridge's own, not the present — and this module never
-//! presents them as current: every report that prints a bridge
-//! fact prints the staleness line beside it, with the generation
-//! date as read from the file. The staleness is flagged, not
-//! fixed silently.
+//! the bridge packet was generated 2026-08-17, and the session
+//! delta was last updated 2026-08-17. Both predate the Dirac
+//! stack, the ocean runs, the VALIDATED ruling, and the Dec 2
+//! builds (fluid, brain, engine, wiring, toddler). Their facts
+//! are their own, not the present — and this module never
+//! presents them as current: every report that prints a fact
+//! prints the staleness line beside it, with the date as read
+//! from the file. The core and the active state carry NO
+//! generation date — that is said plainly for them, never
+//! invented, and the bridge's date is never copied onto them.
+//! The staleness is flagged, not fixed silently.
 //!
 //! DIVERGENCE FROM memory.py (deliberate, recorded): `memory.py`
-//! raises on a line without `=`; this module's loaders skip such
-//! a line and count it instead. A hand-edited bridge or word
-//! memory with one bad line must not wipe the toddler's memory
-//! or refuse the whole packet — the bad line is skipped, counted,
-//! and reported, never fatal, never silent.
+//! raises on a line without `=` and keeps the trio as three
+//! separate dicts (it never merges them, so it never has to
+//! choose a winner for a key that appears in two files); this
+//! module's loaders skip such a line and count it instead, and
+//! merge the four files into one store with the order above. A
+//! hand-edited file with one bad line must not wipe the
+//! toddler's memory or refuse the whole packet — the bad line is
+//! skipped, counted, and reported, never fatal, never silent.
 //!
 //! WHAT IS UNVERIFIED HERE (proposals, not rulings — his seat):
 //! - Dedupe first-wins, and the key comparison case-insensitive.
-//! - The bridge path resolution order (env, exe dir, cwd).
+//! - The merge order core > active > delta > bridge, and inside
+//!   the bridge the generated packet over the scaffold.
+//! - The bridge path resolution order (env, exe dir, cwd) and
+//!   the trio path resolution order (per-file env, the bridge's
+//!   directory, exe dir, cwd).
+//! - The name fallbacks: `project_name` falls back to the
+//!   core's `expansion`; `assistant_identifier` falls back to
+//!   `identifier`, then `current_assistant` — the trio name the
+//!   same facts under different keys than the bridge.
+//! - The staleness date rule: a file dated before 2026-12-02 is
+//!   STALE (it predates the Dec 2 builds); a file dated on or
+//!   after that is reported as dated, still to be verified
+//!   against the present, never assumed current.
 //! - The word-memory path resolution order (env, current
 //!   directory, exe dir — the memory file is the toddler's
 //!   notebook, so it belongs where the work is run, not inside
@@ -77,9 +125,9 @@
 //! - `speak` prefers remembered words over a fresh fetch; `learn`
 //!   refuses to overwrite a memory file it cannot read, rather
 //!   than destroying it silently.
-//! - The staleness list (what the bridge predates) is from the
-//!   build record, not from the file itself; the generation date
-//!   is read from the file (GIVEN).
+//! - The staleness list (what the files predate) is from the
+//!   build record, not from the files themselves; the generation
+//!   date is read from the file (GIVEN).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -94,20 +142,48 @@ pub const BRIDGE_ENV: &str = "UQTN_MEMORY_BRIDGE";
 /// in the current directory.
 pub const BRIDGE_FILENAME: &str = "memory_bridge.txt";
 
+/// Env vars naming the trio files (checked first, one each).
+pub const CORE_ENV: &str = "UQTN_CORE_MEMORY";
+pub const ACTIVE_ENV: &str = "UQTN_ACTIVE_STATE";
+pub const DELTA_ENV: &str = "UQTN_SESSION_DELTA";
+
+/// The trio files' names — the standing memory `memory.py` loads
+/// from one directory: core, active, delta.
+pub const CORE_FILENAME: &str = "core_memory.txt";
+pub const ACTIVE_FILENAME: &str = "active_state.txt";
+pub const DELTA_FILENAME: &str = "session_delta.txt";
+
+/// The date the Dec 2 builds landed: a memory file dated before
+/// this is STALE (it predates the fluid, brain, engine, wiring,
+/// and toddler); a file dated on or after it is reported as
+/// dated, still to be verified, never assumed current.
+pub const STALE_BEFORE: &str = "2026-12-02";
+
 /// Env var naming the toddler's word-memory file (checked first).
 pub const WORD_MEMORY_ENV: &str = "UQTN_WORD_MEMORY";
 
 /// The toddler's word-memory file.
 pub const WORD_MEMORY_FILENAME: &str = "word_memory.txt";
 
-/// The bridge packet, parsed into key-value memory. Keys compare
-/// case-insensitively; the first occurrence of a key wins.
+/// The memory, parsed into key-value memory. Keys compare
+/// case-insensitively; the first occurrence of a key wins. One
+/// parsed file fills this struct; the merged set is built by
+/// merging four of them in order (core > active > delta >
+/// bridge), so `parsed` on the merged store is the count of
+/// unique facts, `duplicates` the cross-file duplicates resolved
+/// at merge time, and `skipped` the sum of the files' skipped
+/// lines.
 #[derive(Debug, Default, Clone)]
 pub struct MemoryBridge {
     /// Facts in first-seen order, key as written.
     pub items: Vec<(String, String)>,
     /// Lowercased key -> position in `items`.
     index: HashMap<String, usize>,
+    /// The file this store was parsed from ("" for a merged
+    /// store or a test-built one).
+    pub source: &'static str,
+    /// Lowercased key -> the file that supplied the winning fact.
+    sources: HashMap<String, &'static str>,
     /// Facts read.
     pub parsed: usize,
     /// Duplicate keys skipped (first wins).
@@ -119,18 +195,49 @@ pub struct MemoryBridge {
 impl MemoryBridge {
     /// One fact in, first-wins: a duplicate key is counted and
     /// dropped, never overwriting the newer first occurrence.
-    fn insert(&mut self, key: &str, value: &str) {
+    /// The winning fact's source file is recorded beside it.
+    fn insert(&mut self, key: &str, value: &str, source: &'static str) {
         let norm = key.to_lowercase();
         if self.index.contains_key(&norm) {
             self.duplicates += 1;
             return;
         }
-        self.index.insert(norm, self.items.len());
+        self.index.insert(norm.clone(), self.items.len());
+        self.sources.insert(norm, source);
         self.items.push((key.to_string(), value.to_string()));
         self.parsed += 1;
     }
 
-    /// A fact by key, case-insensitive. `None` when the bridge
+    /// Merge another file's facts into this store, first-wins:
+    /// a key already held keeps its fact, and the clash is
+    /// recorded as (key as the winner wrote it, winning file,
+    /// losing file) in `conflicts`, in first-seen order.
+    pub fn merge_from(
+        &mut self,
+        other: &MemoryBridge,
+        conflicts: &mut Vec<(String, &'static str, &'static str)>,
+    ) {
+        for (key, value) in &other.items {
+            let norm = key.to_lowercase();
+            if let Some(&winner) = self.sources.get(&norm) {
+                conflicts.push((key.clone(), winner, other.source));
+                self.duplicates += 1;
+                continue;
+            }
+            self.sources.insert(norm.clone(), other.source);
+            self.index.insert(norm, self.items.len());
+            self.items.push((key.clone(), value.clone()));
+            self.parsed += 1;
+        }
+        self.skipped += other.skipped;
+    }
+
+    /// The file that supplied the winning fact for a key, if any.
+    pub fn source_of(&self, key: &str) -> Option<&'static str> {
+        self.sources.get(&key.to_lowercase()).copied()
+    }
+
+    /// A fact by key, case-insensitive. `None` when the memory
     /// never said it — never an invented value.
     pub fn get(&self, key: &str) -> Option<&str> {
         self.index
@@ -139,23 +246,28 @@ impl MemoryBridge {
     }
 
     /// Project name (GIVEN): "Unified Quantum-Temporal
-    /// Navigation".
+    /// Navigation" — the bridge's `project_name`, else the
+    /// core's `expansion`, which names the same project.
     pub fn project_name(&self) -> Option<&str> {
-        self.get("project_name")
+        self.get("project_name").or_else(|| self.get("expansion"))
     }
 
-    /// Assistant identifier (GIVEN): "Navigator".
+    /// Assistant identifier (GIVEN): "Navigator" — the bridge's
+    /// `assistant_identifier`, else the core's `identifier`,
+    /// else the active state's `current_assistant`.
     pub fn assistant_identifier(&self) -> Option<&str> {
         self.get("assistant_identifier")
+            .or_else(|| self.get("identifier"))
+            .or_else(|| self.get("current_assistant"))
     }
 
-    /// Current focus, as the bridge states it.
+    /// Current focus, as the memory states it.
     pub fn current_focus(&self) -> Option<&str> {
         self.get("current_focus")
     }
 
     /// Current build: the first block's key, else the second
-    /// block's longer key — whichever the bridge holds.
+    /// block's longer key — whichever the memory holds.
     pub fn current_build(&self) -> Option<&str> {
         self.get("current_build")
             .or_else(|| self.get("current_build_target"))
@@ -194,15 +306,18 @@ fn usable_key(key: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Parse bridge text into key-value memory. Both formats the
+/// Parse memory text into key-value memory. Both formats the
 /// packet holds are read: `key=value` lines, and `- key: value`
 /// bullets (checked first, so a value holding `=` — like
-/// `MER=Mass*Energy/Resistance` — is never split as a key). A
-/// line with no usable key/value — a header, an underline, a
-/// prose sentence, "(none recorded)" — is skipped and counted,
-/// never fatal.
-pub fn parse_bridge_text(text: &str) -> MemoryBridge {
+/// `MER=Mass*Energy/Resistance` — is never split as a key). The
+/// trio files hold plain `key=value` lines only, so the same
+/// parser reads them. A line with no usable key/value — a header,
+/// an underline, a prose sentence, "(none recorded)" — is skipped
+/// and counted, never fatal. `source` is the file the facts came
+/// from, recorded beside each winning fact.
+pub fn parse_memory_text(text: &str, source: &'static str) -> MemoryBridge {
     let mut bridge = MemoryBridge::default();
+    bridge.source = source;
     for raw in text.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -214,7 +329,7 @@ pub fn parse_bridge_text(text: &str) -> MemoryBridge {
                 let key = rest[..colon].trim();
                 let value = rest[colon + 1..].trim();
                 if usable_key(key) {
-                    bridge.insert(key, value);
+                    bridge.insert(key, value, source);
                     continue;
                 }
             }
@@ -226,7 +341,7 @@ pub fn parse_bridge_text(text: &str) -> MemoryBridge {
             let key = line[..eq].trim();
             let value = line[eq + 1..].trim();
             if usable_key(key) {
-                bridge.insert(key, value);
+                bridge.insert(key, value, source);
                 continue;
             }
         }
@@ -235,12 +350,12 @@ pub fn parse_bridge_text(text: &str) -> MemoryBridge {
     bridge
 }
 
-/// Read and parse the bridge at a path. An unreadable file is an
-/// honest error — never a faked bridge.
-pub fn load_bridge_at(path: &Path) -> Result<MemoryBridge, String> {
+/// Read and parse one memory file at a path. An unreadable file
+/// is an honest error — never a faked file.
+pub fn load_memory_at(path: &Path, source: &'static str) -> Result<MemoryBridge, String> {
     let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("could not read bridge at {}: {e}", path.display()))?;
-    Ok(parse_bridge_text(&text))
+        .map_err(|e| format!("could not read {source} at {}: {e}", path.display()))?;
+    Ok(parse_memory_text(&text, source))
 }
 
 /// The bridge path resolution order (UNVERIFIED choice): env var
@@ -277,94 +392,401 @@ pub fn resolve_bridge_path() -> Option<PathBuf> {
     resolve_bridge_path_with(env, exe_dir, cwd)
 }
 
-/// How the bridge load went — found, not found, or found but
-/// unreadable. A missing bridge is a plain fact, not an error:
-/// the brain runs without memory and says so.
-#[derive(Debug)]
-pub enum BridgeLoad {
-    Found(MemoryBridge),
-    NotFound,
-    Unreadable(String),
+/// Resolve one trio file's path (UNVERIFIED choice): its env
+/// var first, then the bridge's directory (the files are a set —
+/// `memory.py` loads them from one directory), then beside the
+/// kernel binary, then the current directory. First existing file
+/// wins; `None` when the file exists nowhere. Pure over its
+/// inputs, so tests can drive it without touching the process
+/// environment.
+pub fn resolve_trio_path_with(
+    env: Option<String>,
+    filename: &'static str,
+    bridge_dir: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    cwd: PathBuf,
+) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(e) = env {
+        let e = e.trim();
+        if !e.is_empty() {
+            candidates.push(PathBuf::from(e));
+        }
+    }
+    if let Some(d) = bridge_dir {
+        candidates.push(d.join(filename));
+    }
+    if let Some(d) = exe_dir {
+        candidates.push(d.join(filename));
+    }
+    candidates.push(cwd.join(filename));
+    candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Resolve and load the bridge for this run.
-pub fn load_bridge_for_run() -> BridgeLoad {
-    match resolve_bridge_path() {
-        None => BridgeLoad::NotFound,
-        Some(path) => match load_bridge_at(&path) {
-            Ok(b) => BridgeLoad::Found(b),
-            Err(e) => BridgeLoad::Unreadable(e),
+/// Resolve all three trio paths from the real environment, given
+/// the resolved bridge path (its directory is where the set
+/// lives). Returns (core, active, delta).
+pub fn resolve_trio_paths(
+    bridge_path: Option<&Path>,
+) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
+    let bridge_dir = bridge_path.and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    (
+        resolve_trio_path_with(
+            std::env::var(CORE_ENV).ok(),
+            CORE_FILENAME,
+            bridge_dir.clone(),
+            exe_dir.clone(),
+            cwd.clone(),
+        ),
+        resolve_trio_path_with(
+            std::env::var(ACTIVE_ENV).ok(),
+            ACTIVE_FILENAME,
+            bridge_dir.clone(),
+            exe_dir.clone(),
+            cwd.clone(),
+        ),
+        resolve_trio_path_with(
+            std::env::var(DELTA_ENV).ok(),
+            DELTA_FILENAME,
+            bridge_dir,
+            exe_dir,
+            cwd,
+        ),
+    )
+}
+
+/// How one memory file's load went — found, not found, or found
+/// but unreadable — with its own counts and its own date, if it
+/// carries one. A missing file is a plain fact, not an error:
+/// the brain runs without that file and says so.
+#[derive(Debug, Default, Clone)]
+pub struct FileReport {
+    /// The file's name, as the memory set knows it.
+    pub filename: &'static str,
+    /// Where it was found, if anywhere.
+    pub path: Option<PathBuf>,
+    pub found: bool,
+    /// Facts read from it.
+    pub parsed: usize,
+    /// Duplicate keys inside it, skipped (first wins).
+    pub duplicates: usize,
+    /// Lines with no usable key/value, skipped and counted.
+    pub skipped: usize,
+    /// Why it could not be read, when it was found but unreadable.
+    pub error: Option<String>,
+    /// The date as read from the file itself, if it carries one:
+    /// `generated_at` for the bridge, `last_updated` for the
+    /// delta; the core and the active state carry none.
+    pub date: Option<String>,
+}
+
+impl FileReport {
+    /// No such file anywhere it was looked for.
+    pub fn missing(filename: &'static str) -> Self {
+        FileReport {
+            filename,
+            ..Default::default()
+        }
+    }
+
+    /// Found but unreadable — reported, never faked.
+    pub fn unreadable(filename: &'static str, path: PathBuf, error: String) -> Self {
+        FileReport {
+            filename,
+            path: Some(path),
+            found: true,
+            error: Some(error),
+            ..Default::default()
+        }
+    }
+
+    /// Found and parsed: the file's own counts and date.
+    fn from_parsed(
+        filename: &'static str,
+        path: PathBuf,
+        parsed: &MemoryBridge,
+        date: Option<String>,
+    ) -> Self {
+        FileReport {
+            filename,
+            path: Some(path),
+            found: true,
+            parsed: parsed.parsed,
+            duplicates: parsed.duplicates,
+            skipped: parsed.skipped,
+            date,
+            ..Default::default()
+        }
+    }
+}
+
+/// The brain's whole memory for this run: the bridge and the
+/// trio merged into one store, with each file's own report and
+/// every cross-file duplicate's winner recorded.
+#[derive(Debug, Default)]
+pub struct MemorySet {
+    /// All facts, deduped in merge order (core > active > delta
+    /// > bridge). Empty when no file was found or none held a fact.
+    pub merged: MemoryBridge,
+    pub core: FileReport,
+    pub active: FileReport,
+    pub delta: FileReport,
+    pub bridge: FileReport,
+    /// Cross-file duplicates, in first-seen order: (key as the
+    /// winner wrote it, winning file, losing file).
+    pub conflicts: Vec<(String, &'static str, &'static str)>,
+}
+
+impl MemorySet {
+    /// True when no memory file was found anywhere.
+    pub fn nothing_found(&self) -> bool {
+        !self.core.found && !self.active.found && !self.delta.found && !self.bridge.found
+    }
+
+    /// A set built from one parsed bridge alone (no trio) — the
+    /// shape the old bridge-only runs had. For tests.
+    #[cfg(test)]
+    pub fn from_bridge(bridge: MemoryBridge) -> Self {
+        let mut set = MemorySet::empty();
+        let date = bridge.generated_at().map(|s| s.to_string());
+        set.bridge = FileReport {
+            filename: BRIDGE_FILENAME,
+            found: true,
+            parsed: bridge.parsed,
+            duplicates: bridge.duplicates,
+            skipped: bridge.skipped,
+            date,
+            ..Default::default()
+        };
+        set.merged.merge_from(&bridge, &mut set.conflicts);
+        set
+    }
+
+    /// A set with nothing found anywhere. For tests.
+    pub fn empty() -> Self {
+        MemorySet {
+            core: FileReport::missing(CORE_FILENAME),
+            active: FileReport::missing(ACTIVE_FILENAME),
+            delta: FileReport::missing(DELTA_FILENAME),
+            bridge: FileReport::missing(BRIDGE_FILENAME),
+            ..Default::default()
+        }
+    }
+}
+
+/// Load one memory file into the merged store and report it. A
+/// missing file is reported, never faked; an unreadable file is
+/// reported and skipped — it never stops the other files loading.
+/// `date_key` is the key holding the file's own date, if it has
+/// one (`generated_at` for the bridge, `last_updated` for the
+/// delta, none for the core and the active state).
+fn load_one(
+    path: Option<PathBuf>,
+    filename: &'static str,
+    date_key: Option<&str>,
+    merged: &mut MemoryBridge,
+    conflicts: &mut Vec<(String, &'static str, &'static str)>,
+) -> FileReport {
+    match path {
+        None => FileReport::missing(filename),
+        Some(p) => match load_memory_at(&p, filename) {
+            Ok(parsed) => {
+                let date = date_key
+                    .and_then(|k| parsed.get(k))
+                    .map(|s| s.to_string());
+                let report = FileReport::from_parsed(filename, p, &parsed, date);
+                merged.merge_from(&parsed, conflicts);
+                report
+            }
+            Err(e) => FileReport::unreadable(filename, p, e),
         },
     }
 }
 
-/// Feed the bridge into the fluid as packets under topic "memory":
-/// one packet per fact, its characters split evenly across the
-/// legs, the same as `ask`. The brain then reads the memory topic
-/// in its first look, like any other inflow.
-pub fn feed_bridge(fluid: &mut DiracFluidFlow, bridge: &MemoryBridge) {
-    for (key, value) in &bridge.items {
+/// Resolve and load the whole memory set for this run: the trio
+/// first (core, active, delta), then the bridge — merged in that
+/// order, first-wins, every duplicate's winner recorded.
+pub fn load_memory_for_run() -> MemorySet {
+    let bridge_path = resolve_bridge_path();
+    let (core_path, active_path, delta_path) = resolve_trio_paths(bridge_path.as_deref());
+    let mut set = MemorySet::empty();
+    let mut conflicts = Vec::new();
+    set.core = load_one(core_path, CORE_FILENAME, None, &mut set.merged, &mut conflicts);
+    set.active = load_one(
+        active_path,
+        ACTIVE_FILENAME,
+        None,
+        &mut set.merged,
+        &mut conflicts,
+    );
+    set.delta = load_one(
+        delta_path,
+        DELTA_FILENAME,
+        Some("last_updated"),
+        &mut set.merged,
+        &mut conflicts,
+    );
+    set.bridge = load_one(
+        bridge_path,
+        BRIDGE_FILENAME,
+        Some("generated_at"),
+        &mut set.merged,
+        &mut conflicts,
+    );
+    set.conflicts = conflicts;
+    set
+}
+
+/// Feed the merged memory into the fluid as packets under topic
+/// "memory": one packet per fact, its characters split evenly
+/// across the legs, the same as `ask`. The brain then reads the
+/// memory topic in its first look, like any other inflow.
+pub fn feed_memory(fluid: &mut DiracFluidFlow, memory: &MemoryBridge) {
+    for (key, value) in &memory.items {
         let text = format!("{key}={value}");
         let n = text.chars().count();
         fluid.ingest(FlowPacket::new(
             "memory",
             (n + 1) / 2,
             n / 2,
-            "memory-bridge: a fact remembered",
+            "memory: a fact remembered",
         ));
     }
 }
 
-/// The memory block for the brain's first look: the bridge's key
-/// facts, the staleness line beside them, and the memory topic's
-/// read in the flow. When there is no bridge, one honest line —
-/// no memory loaded, nothing invented. The bridge's facts are
-/// printed with their staleness line, never as the present.
-pub fn memory_block(load: &BridgeLoad, fluid: &mut DiracFluidFlow) -> String {
-    match load {
-        BridgeLoad::NotFound => {
-            "memory bridge: not found — no memory loaded, nothing invented\n".to_string()
-        }
-        BridgeLoad::Unreadable(e) => {
-            format!("memory bridge: found but could not be read ({e}) — no memory loaded, nothing invented\n")
-        }
-        BridgeLoad::Found(b) => {
-            feed_bridge(fluid, b);
-            let mut out = String::new();
-            out.push_str("memory: I remember the project from the bridge —\n");
-            out.push_str(&format!(
-                "  project: {}\n",
-                b.project_name().unwrap_or("not in the bridge")
-            ));
-            out.push_str(&format!(
-                "  identifier: {}\n",
-                b.assistant_identifier().unwrap_or("not in the bridge")
-            ));
-            out.push_str(&format!(
-                "  focus: {}\n",
-                b.current_focus().unwrap_or("not in the bridge")
-            ));
-            out.push_str(&format!(
-                "  build: {}\n",
-                b.current_build().unwrap_or("not in the bridge")
-            ));
-            out.push_str(&format!("  {}\n", b.staleness_note()));
-            out.push_str(&format!(
-                "  bridge: {} facts read ({} duplicates skipped, {} lines skipped)\n",
-                b.parsed, b.duplicates, b.skipped
-            ));
-            match (fluid.topic_density("memory"), fluid.mer("memory")) {
-                (Some(d), Some(m)) => out.push_str(&format!(
-                    "  memory topic in the flow: density {d:.0}, MER {m:.4} (phi-sealed)\n"
-                )),
-                (Some(d), None) => out.push_str(&format!(
-                    "  memory topic in the flow: density {d:.0}, MER no read\n"
-                )),
-                _ => out.push_str("  memory topic in the flow: no read\n"),
+/// The staleness line for one memory file's own date, as read
+/// from the file (UNVERIFIED rule — his seat): a file dated
+/// before 2026-12-02 is STALE — it predates the Dirac stack, the
+/// ocean runs, the VALIDATED ruling, and the Dec 2 builds. A
+/// file dated on or after that is reported as dated, still to be
+/// verified against the present, never assumed current. A file
+/// with no date says so plainly — no date is invented for it,
+/// and no other file's date is copied onto it.
+pub fn staleness_for_date(date: Option<&str>) -> String {
+    match date {
+        None => "no generation date on the file — undated, never presented as current".to_string(),
+        Some(d) => {
+            let day = d.get(..10).unwrap_or(d);
+            if day < STALE_BEFORE {
+                format!(
+                    "dated {day} — STALE. It predates the Dirac stack, the ocean runs, the VALIDATED ruling, and the Dec 2 builds. Its facts are its own, not the present — never presented as current."
+                )
+            } else {
+                format!(
+                    "dated {day} — after the Dec 2 builds; still verify against the present, never assume current."
+                )
             }
-            out
         }
     }
+}
+
+/// One file's line in the memory report: found (where, how many
+/// facts, its own date line), not found, or found but unreadable.
+/// A missing file is a plain fact, never a faked one.
+fn file_line(report: &FileReport) -> String {
+    if !report.found {
+        return format!("  {}: not found — nothing from it, nothing invented\n", report.filename);
+    }
+    if let Some(e) = &report.error {
+        return format!(
+            "  {}: found but could not be read ({e}) — nothing from it, nothing invented\n",
+            report.filename
+        );
+    }
+    let at = match &report.path {
+        Some(p) => format!(" found at {}", p.display()),
+        None => " found".to_string(),
+    };
+    format!(
+        "  {}:{at} — {} facts ({} duplicates skipped, {} lines skipped); {}\n",
+        report.filename,
+        report.parsed,
+        report.duplicates,
+        report.skipped,
+        staleness_for_date(report.date.as_deref())
+    )
+}
+
+/// The memory block for the brain's first look: the merged
+/// memory's key facts (with the file each came from beside it),
+/// one honest line per file — found or missing, how many facts
+/// each gave, its own date line — the merged total, and every
+/// duplicate key's winner. When no memory file was found
+/// anywhere, one honest line — no memory loaded, nothing
+/// invented — the same refusal as before. The facts are printed
+/// with their staleness lines, never as the present.
+pub fn memory_block(set: &MemorySet, fluid: &mut DiracFluidFlow) -> String {
+    if set.nothing_found() {
+        return "memory bridge: not found — no memory loaded, nothing invented\n".to_string();
+    }
+    let m = &set.merged;
+    feed_memory(fluid, m);
+    let mut out = String::new();
+    out.push_str("memory: I remember the project from the standing memory and the bridge —\n");
+    let project = m.project_name().unwrap_or("not in the memory");
+    let project_from = m
+        .source_of("project_name")
+        .or_else(|| m.source_of("expansion"))
+        .map(|s| format!(" (from {s})"))
+        .unwrap_or_default();
+    out.push_str(&format!("  project: {project}{project_from}\n"));
+    let ident = m
+        .assistant_identifier()
+        .unwrap_or("not in the memory");
+    let ident_from = m
+        .source_of("assistant_identifier")
+        .or_else(|| m.source_of("identifier"))
+        .or_else(|| m.source_of("current_assistant"))
+        .map(|s| format!(" (from {s})"))
+        .unwrap_or_default();
+    out.push_str(&format!("  identifier: {ident}{ident_from}\n"));
+    let focus = m.current_focus().unwrap_or("not in the memory");
+    let focus_from = m
+        .source_of("current_focus")
+        .map(|s| format!(" (from {s})"))
+        .unwrap_or_default();
+    out.push_str(&format!("  focus: {focus}{focus_from}\n"));
+    let build = m.current_build().unwrap_or("not in the memory");
+    let build_from = m
+        .source_of("current_build")
+        .or_else(|| m.source_of("current_build_target"))
+        .map(|s| format!(" (from {s})"))
+        .unwrap_or_default();
+    out.push_str(&format!("  build: {build}{build_from}\n"));
+    out.push_str(&format!("  {}\n", m.staleness_note()));
+    out.push_str(&file_line(&set.core));
+    out.push_str(&file_line(&set.active));
+    out.push_str(&file_line(&set.delta));
+    out.push_str(&file_line(&set.bridge));
+    out.push_str(&format!(
+        "  merged: {} facts ({} duplicate keys resolved across files)\n",
+        m.parsed, m.duplicates
+    ));
+    if !set.conflicts.is_empty() {
+        let winners: Vec<String> = set
+            .conflicts
+            .iter()
+            .map(|(key, winner, _)| format!("{key}→{winner}"))
+            .collect();
+        out.push_str(&format!(
+            "  duplicate keys, winner first: {}\n",
+            winners.join(", ")
+        ));
+    }
+    match (fluid.topic_density("memory"), fluid.mer("memory")) {
+        (Some(d), Some(mer)) => out.push_str(&format!(
+            "  memory topic in the flow: density {d:.0}, MER {mer:.4} (phi-sealed)\n"
+        )),
+        (Some(d), None) => out.push_str(&format!(
+            "  memory topic in the flow: density {d:.0}, MER no read\n"
+        )),
+        _ => out.push_str("  memory topic in the flow: no read\n"),
+    }
+    out
 }
 
 /// --- The toddler's word memory: `word_memory.txt` ---
@@ -444,7 +866,6 @@ pub struct WordMemorySave {
     pub path: PathBuf,
     pub words: usize,
     pub distinct: usize,
-    pub lines: usize,
 }
 
 /// Save the toddler's word map in `memory.py`'s format. The
@@ -487,7 +908,6 @@ pub fn save_word_memory(
         path: path.to_path_buf(),
         words: ocean.words_heard(),
         distinct: ocean.distinct_words(),
-        lines: lines.len(),
     })
 }
 
@@ -760,7 +1180,7 @@ mod tests {
 
     #[test]
     fn bridge_parses_both_formats_and_dedupes_first_wins() {
-        let b = parse_bridge_text(MINI_BRIDGE);
+        let b = parse_memory_text(MINI_BRIDGE, BRIDGE_FILENAME);
         assert_eq!(b.parsed, 9, "9 facts: {:?}", b.items);
         assert_eq!(b.duplicates, 2, "the second block repeats two keys");
         assert_eq!(b.skipped, 17, "headers, underlines, prose, (none recorded)");
@@ -798,33 +1218,33 @@ mod tests {
     #[test]
     fn bridge_lines_with_no_key_are_skipped_not_fatal() {
         let text = "HEADER\n====\nkey=value\n(none recorded)\n- : no key here\n- also no colon\nplain prose, no equals.\n";
-        let b = parse_bridge_text(text);
+        let b = parse_memory_text(text, BRIDGE_FILENAME);
         assert_eq!(b.parsed, 1);
         assert_eq!(b.get("key"), Some("value"));
         // HEADER, ====, (none recorded), "- : no key here",
         // "- also no colon", the prose line: 6 skipped.
         assert_eq!(b.skipped, 6);
         // Comments and blank lines are ignored, not counted.
-        let b2 = parse_bridge_text("# a comment\n\nkey=value\n");
+        let b2 = parse_memory_text("# a comment\n\nkey=value\n", BRIDGE_FILENAME);
         assert_eq!(b2.parsed, 1);
         assert_eq!(b2.skipped, 0);
     }
 
     #[test]
     fn staleness_is_always_named_beside_the_facts() {
-        let b = parse_bridge_text(MINI_BRIDGE);
+        let b = parse_memory_text(MINI_BRIDGE, BRIDGE_FILENAME);
         let note = b.staleness_note();
         assert!(note.contains("2026-08-17"), "the date as read: {note}");
         assert!(note.contains("STALE"), "flagged, never current: {note}");
         assert!(note.contains("Dirac stack"), "what it predates is named: {note}");
         // No generation date: unverified, not current.
-        let undated = parse_bridge_text("project_name=Unified Quantum-Temporal Navigation\n");
+        let undated = parse_memory_text("project_name=Unified Quantum-Temporal Navigation\n", BRIDGE_FILENAME);
         assert!(undated
             .staleness_note()
             .contains("no generation date"));
         // The memory block carries the staleness line with the facts.
         let mut fluid = DiracFluidFlow::new(crate::dirac_fluid::DEFAULT_VISCOSITY);
-        let block = memory_block(&BridgeLoad::Found(b), &mut fluid);
+        let block = memory_block(&MemorySet::from_bridge(b), &mut fluid);
         assert!(block.contains("Unified Quantum-Temporal Navigation"));
         assert!(block.contains("Navigator"));
         assert!(block.contains("microsized memory recall algorithm"));
@@ -835,22 +1255,29 @@ mod tests {
     #[test]
     fn missing_bridge_is_reported_honestly() {
         let mut fluid = DiracFluidFlow::new(crate::dirac_fluid::DEFAULT_VISCOSITY);
-        let block = memory_block(&BridgeLoad::NotFound, &mut fluid);
+        let block = memory_block(&MemorySet::empty(), &mut fluid);
         assert!(block.contains("not found"));
         assert!(block.contains("nothing invented"));
         assert!(
             !fluid.topic_names().contains(&"memory".to_string()),
-            "no bridge means no memory topic in the flow"
+            "no memory means no memory topic in the flow"
         );
-        let block = memory_block(
-            &BridgeLoad::Unreadable("permission denied".to_string()),
-            &mut fluid,
+        // A bridge that exists but cannot be read: reported, and
+        // the other files' absence is reported too — nothing
+        // invented from any of them.
+        let mut set = MemorySet::empty();
+        set.bridge = FileReport::unreadable(
+            BRIDGE_FILENAME,
+            PathBuf::from("memory_bridge.txt"),
+            "permission denied".to_string(),
         );
+        let block = memory_block(&set, &mut fluid);
         assert!(block.contains("could not be read"));
         assert!(block.contains("nothing invented"));
+        assert!(block.contains("core_memory.txt: not found"));
         // A missing file is an honest error, never a faked bridge.
         let dir = temp_dir("missing");
-        let err = load_bridge_at(&dir.join("no-such-file.txt"))
+        let err = load_memory_at(&dir.join("no-such-file.txt"), BRIDGE_FILENAME)
             .expect_err("a missing bridge file must error");
         assert!(err.contains("could not read"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -894,10 +1321,10 @@ mod tests {
     }
 
     #[test]
-    fn feed_bridge_puts_the_memory_topic_in_the_flow() {
-        let b = parse_bridge_text(MINI_BRIDGE);
+    fn feed_memory_puts_the_memory_topic_in_the_flow() {
+        let b = parse_memory_text(MINI_BRIDGE, BRIDGE_FILENAME);
         let mut fluid = DiracFluidFlow::new(crate::dirac_fluid::DEFAULT_VISCOSITY);
-        feed_bridge(&mut fluid, &b);
+        feed_memory(&mut fluid, &b);
         assert!(fluid.topic_names().contains(&"memory".to_string()));
         // One packet per fact: 9 packets in.
         assert_eq!(fluid.snapshot(0.05).in_packets, 9);
@@ -1020,5 +1447,254 @@ mod tests {
             setup.note
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The trio in miniature, shaped like Sam's real files: the
+    /// core's standing facts, the active state's current focus
+    /// and build, the delta's dated handoff, the bridge packet's
+    /// older focus and constraint. Counted by hand.
+    const MINI_CORE: &str = "PROJECT=UQTN\n\
+         EXPANSION=Unified Quantum-Temporal Navigation\n\
+         IDENTIFIER=Navigator\n\
+         CORE_EQUATION=MER=Mass*Energy/Resistance\n\
+         CONSTRAINT=Local-first, no paid upgrade, no required cloud API key\n\
+         ZETA_ROLE=Anchor nodes and computational gaps\n";
+    const MINI_ACTIVE: &str = "CURRENT_FOCUS=Connect Krimoxous.AI to the local UQTN Navigator API and memory system\n\
+         CURRENT_BUILD=Integrated offline Navigator\n\
+         OPEN_QUESTION=How should the browser input synchronize\n";
+    const MINI_DELTA: &str = "# Latest UQTN session handoff\n\
+         \n\
+         last_updated=2026-08-17\n\
+         focus=Connect local memory, NavigatorAgent, and the browser interface\n\
+         open_question=Complete and test the browser bridge\n";
+    const MINI_BRIDGE_SMALL: &str = "project_name=Unified Quantum-Temporal Navigation\n\
+         assistant_identifier=Navigator\n\
+         generated_at=2026-08-17T23:22:59.556249+00:00\n\
+         - CURRENT_FOCUS: microsized memory recall algorithm\n\
+         - CONSTRAINT: Local-first, no paid upgrade, microsized recall\n\
+         - open_question: Decide whether to enable the optional file watcher\n";
+
+    /// Merge four mini files in order, the way
+    /// `load_memory_for_run` does, with per-file reports.
+    fn merge_all(core: &str, active: &str, delta: &str, bridge: &str) -> MemorySet {
+        let mut set = MemorySet::empty();
+        let mut conflicts = Vec::new();
+        let c = parse_memory_text(core, CORE_FILENAME);
+        let a = parse_memory_text(active, ACTIVE_FILENAME);
+        let d = parse_memory_text(delta, DELTA_FILENAME);
+        let b = parse_memory_text(bridge, BRIDGE_FILENAME);
+        set.core = FileReport::from_parsed(
+            CORE_FILENAME,
+            PathBuf::from(CORE_FILENAME),
+            &c,
+            None,
+        );
+        set.active = FileReport::from_parsed(
+            ACTIVE_FILENAME,
+            PathBuf::from(ACTIVE_FILENAME),
+            &a,
+            None,
+        );
+        set.delta = FileReport::from_parsed(
+            DELTA_FILENAME,
+            PathBuf::from(DELTA_FILENAME),
+            &d,
+            d.get("last_updated").map(|s| s.to_string()),
+        );
+        set.bridge = FileReport::from_parsed(
+            BRIDGE_FILENAME,
+            PathBuf::from(BRIDGE_FILENAME),
+            &b,
+            b.get("generated_at").map(|s| s.to_string()),
+        );
+        set.merged.merge_from(&c, &mut conflicts);
+        set.merged.merge_from(&a, &mut conflicts);
+        set.merged.merge_from(&d, &mut conflicts);
+        set.merged.merge_from(&b, &mut conflicts);
+        set.conflicts = conflicts;
+        set
+    }
+
+    #[test]
+    fn trio_merge_order_is_core_then_active_then_delta_then_bridge() {
+        let set = merge_all(MINI_CORE, MINI_ACTIVE, MINI_DELTA, MINI_BRIDGE_SMALL);
+        // 6 core + 3 active + 2 delta (open_question repeats
+        // active) + 3 bridge (project_name, assistant_identifier,
+        // generated_at are new; focus, constraint, open_question
+        // repeat) = 14 unique facts, 4 cross-file duplicates.
+        assert_eq!(set.merged.parsed, 14, "unique facts: {:?}", set.merged.items);
+        assert_eq!(set.merged.duplicates, 4);
+        assert_eq!(set.conflicts.len(), 4);
+        // The living files beat the snapshot: the active state's
+        // focus and build win over the packet's older ones.
+        assert_eq!(
+            set.merged.current_focus(),
+            Some("Connect Krimoxous.AI to the local UQTN Navigator API and memory system"),
+            "the active state's focus wins over the bridge packet's"
+        );
+        assert_eq!(
+            set.merged.current_build(),
+            Some("Integrated offline Navigator")
+        );
+        assert_eq!(
+            set.merged.source_of("current_focus"),
+            Some(ACTIVE_FILENAME)
+        );
+        // The core's constraint wins over the packet's version.
+        assert_eq!(
+            set.merged.get("constraint"),
+            Some("Local-first, no paid upgrade, no required cloud API key"),
+            "the core's constraint wins over the bridge packet's"
+        );
+        assert_eq!(set.merged.source_of("constraint"), Some(CORE_FILENAME));
+        // The active state's open question wins over both the
+        // delta's and the packet's.
+        assert_eq!(
+            set.merged.get("open_question"),
+            Some("How should the browser input synchronize")
+        );
+        assert_eq!(set.merged.source_of("open_question"), Some(ACTIVE_FILENAME));
+        // The delta's own date wins over the scaffold's older one.
+        assert_eq!(set.merged.get("last_updated"), Some("2026-08-17"));
+        assert_eq!(set.merged.source_of("last_updated"), Some(DELTA_FILENAME));
+        // The bridge still contributes what the trio lack.
+        assert_eq!(
+            set.merged.project_name(),
+            Some("Unified Quantum-Temporal Navigation")
+        );
+        assert_eq!(set.merged.source_of("project_name"), Some(BRIDGE_FILENAME));
+        assert_eq!(set.merged.generated_at(), Some("2026-08-17T23:22:59.556249+00:00"));
+        // The name fallbacks: the core's IDENTIFIER stands in
+        // for the bridge's assistant_identifier.
+        assert_eq!(set.merged.assistant_identifier(), Some("Navigator"));
+        // Every duplicate's winner is recorded.
+        let winners: Vec<(&str, &str)> = set
+            .conflicts
+            .iter()
+            .map(|(k, w, _)| (k.as_str(), *w))
+            .collect();
+        assert!(
+            winners.contains(&("CURRENT_FOCUS", ACTIVE_FILENAME)),
+            "winners: {winners:?}"
+        );
+        assert!(winners.contains(&("CONSTRAINT", CORE_FILENAME)));
+        assert!(winners.contains(&("open_question", ACTIVE_FILENAME)));
+    }
+
+    #[test]
+    fn memory_block_reports_each_file_and_each_winner() {
+        let set = merge_all(MINI_CORE, MINI_ACTIVE, MINI_DELTA, MINI_BRIDGE_SMALL);
+        let mut fluid = DiracFluidFlow::new(crate::dirac_fluid::DEFAULT_VISCOSITY);
+        let block = memory_block(&set, &mut fluid);
+        // Each file's line: found, how many facts, its own date.
+        assert!(block.contains("core_memory.txt: found"));
+        assert!(block.contains("6 facts"), "the core's count: {block}");
+        assert!(block.contains("active_state.txt: found"));
+        assert!(block.contains("session_delta.txt: found"));
+        assert!(block.contains("memory_bridge.txt: found"));
+        // The core and the active state carry no date — said
+        // plainly, never invented, never the bridge's date.
+        assert!(
+            block.contains("no generation date on the file"),
+            "undated files say so: {block}"
+        );
+        // The delta's own date is its own, not the bridge's.
+        assert!(block.contains("dated 2026-08-17 — STALE"));
+        // The key facts name the file they came from — the
+        // focus and build from the active state, the project and
+        // identifier from the bridge. (The core's facts are none
+        // of these four lines; the core shows in its per-file
+        // line and in the winners list below.)
+        assert!(block.contains("(from active_state.txt)"));
+        assert!(block.contains("(from memory_bridge.txt)"));
+        // The merged total and every duplicate's winner.
+        assert!(block.contains("merged: 14 facts (4 duplicate keys resolved across files)"));
+        assert!(block.contains("CURRENT_FOCUS→active_state.txt"));
+        assert!(block.contains("CONSTRAINT→core_memory.txt"));
+        assert!(block.contains("open_question→active_state.txt"));
+        assert!(block.contains("memory topic in the flow"));
+        // A bridge-only set reports the trio as missing, honestly.
+        let bridge_only = MemorySet::from_bridge(parse_memory_text(MINI_BRIDGE, BRIDGE_FILENAME));
+        let mut fluid = DiracFluidFlow::new(crate::dirac_fluid::DEFAULT_VISCOSITY);
+        let block = memory_block(&bridge_only, &mut fluid);
+        assert!(block.contains("core_memory.txt: not found"));
+        assert!(block.contains("active_state.txt: not found"));
+        assert!(block.contains("session_delta.txt: not found"));
+        assert!(block.contains("nothing invented"));
+    }
+
+    #[test]
+    fn trio_path_resolution_follows_env_then_bridge_dir_then_exe_then_cwd() {
+        let dir = temp_dir("trio-resolve");
+        let bridge_dir = dir.join("bridge");
+        let exe_dir = dir.join("exe");
+        let cwd = dir.join("cwd");
+        std::fs::create_dir_all(&bridge_dir).unwrap();
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let env_path = dir.join("env-core.txt");
+        std::fs::write(&env_path, "PROJECT=X\n").unwrap();
+        std::fs::write(bridge_dir.join(CORE_FILENAME), "PROJECT=Y\n").unwrap();
+        std::fs::write(exe_dir.join(CORE_FILENAME), "PROJECT=Z\n").unwrap();
+        std::fs::write(cwd.join(CORE_FILENAME), "PROJECT=W\n").unwrap();
+        // The env var wins over all three directories.
+        assert_eq!(
+            resolve_trio_path_with(
+                Some(env_path.to_string_lossy().into_owned()),
+                CORE_FILENAME,
+                Some(bridge_dir.clone()),
+                Some(exe_dir.clone()),
+                cwd.clone()
+            ),
+            Some(env_path.clone())
+        );
+        // Without it, the bridge's directory wins — the files are a set.
+        assert_eq!(
+            resolve_trio_path_with(
+                None,
+                CORE_FILENAME,
+                Some(bridge_dir.clone()),
+                Some(exe_dir.clone()),
+                cwd.clone()
+            ),
+            Some(bridge_dir.join(CORE_FILENAME))
+        );
+        // Without a bridge directory, the exe directory wins.
+        assert_eq!(
+            resolve_trio_path_with(None, CORE_FILENAME, None, Some(exe_dir.clone()), cwd.clone()),
+            Some(exe_dir.join(CORE_FILENAME))
+        );
+        // Without either, the current directory.
+        assert_eq!(
+            resolve_trio_path_with(None, CORE_FILENAME, None, None, cwd.clone()),
+            Some(cwd.join(CORE_FILENAME))
+        );
+        // Nowhere: no file.
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(
+            resolve_trio_path_with(None, CORE_FILENAME, None, None, empty),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staleness_for_date_names_old_new_and_undated() {
+        assert!(staleness_for_date(None).contains("no generation date"));
+        let old = staleness_for_date(Some("2026-08-17"));
+        assert!(old.contains("2026-08-17"), "the date as read: {old}");
+        assert!(old.contains("STALE"), "old means stale: {old}");
+        assert!(old.contains("Dirac stack"), "what it predates is named: {old}");
+        // A full timestamp: the first ten characters are the date.
+        assert!(
+            staleness_for_date(Some("2026-08-17T23:22:59.556249+00:00")).contains("STALE")
+        );
+        // On or after the Dec 2 builds: dated, still to verify,
+        // never assumed current — and never called STALE.
+        let new = staleness_for_date(Some("2026-12-03"));
+        assert!(new.contains("2026-12-03"), "the date as read: {new}");
+        assert!(!new.contains("STALE"), "newer is not stale: {new}");
+        assert!(new.contains("verify against the present"));
     }
 }
