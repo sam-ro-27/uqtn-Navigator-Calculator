@@ -11,6 +11,7 @@ import sys
 import asyncio
 import shutil
 import subprocess
+import tempfile
 BASE_DIR = Path(__file__).resolve().parent
 
 # ----------------------------------------------------------------------
@@ -89,7 +90,7 @@ MODEL_NAME = os.getenv("KRIMOXOUS_MODEL", "llama3.2:latest")
 VISION_MODEL_NAME = os.getenv("KRIMOXOUS_VISION_MODEL", "llava")
 
 latest_vision_description = {"text": None}
-VISION_TEXT_FILE = BASE_DIR / "latest_vision.txt"
+VISION_TEXT_FILE = Path(tempfile.gettempdir()) / "latest_vision.txt"  # OUT of the project folder: the old path made Live Server reload the page on every vision frame
 
 
 def save_vision_text(text):
