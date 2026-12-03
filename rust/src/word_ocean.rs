@@ -463,6 +463,55 @@ impl WordOcean {
         self.map.get(word).map(|m| m.len()).unwrap_or(0)
     }
 
+    /// All (word, total) pairs, sorted by word — for saving the
+    /// memory in a deterministic order.
+    pub fn all_totals(&self) -> Vec<(String, usize)> {
+        let mut v: Vec<(String, usize)> = self
+            .totals
+            .iter()
+            .map(|(w, t)| (w.clone(), *t))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// All (word, followers) pairs, sorted by word and follower —
+    /// for saving the memory in a deterministic order.
+    pub fn all_followers(&self) -> Vec<(String, Vec<(String, usize)>)> {
+        let mut v: Vec<(String, Vec<(String, usize)>)> = self
+            .map
+            .iter()
+            .map(|(w, m)| {
+                let mut fs: Vec<(String, usize)> =
+                    m.iter().map(|(f, c)| (f.clone(), *c)).collect();
+                fs.sort();
+                (w.clone(), fs)
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Add measured counts straight into the map — for loading a
+    /// saved word memory. Totals and pair counts accumulate,
+    /// exactly as `learn_words` accumulates; `words_heard` grows
+    /// by the total added. A follower list of `&[]` adds the total
+    /// only. A word with followers but no total line still
+    /// registers, at 0 total — the file as written, never repaired
+    /// into a number it never claimed.
+    pub fn merge_counts(&mut self, word: &str, total: usize, followers: &[(String, usize)]) {
+        if total > 0 {
+            *self.totals.entry(word.to_string()).or_insert(0) += total;
+            self.words_heard += total;
+        } else {
+            self.totals.entry(word.to_string()).or_insert(0);
+        }
+        for (f, c) in followers {
+            let entry = self.map.entry(word.to_string()).or_default();
+            *entry.entry(f.clone()).or_insert(0) += *c;
+        }
+    }
+
     /// Speak one sentence from a topic word, walking the map by the
     /// navigation rule only (UNVERIFIED rule — his seat): at each
     /// step, the follower whose sealed MER sits closest to the gate
