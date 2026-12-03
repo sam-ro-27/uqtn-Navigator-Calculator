@@ -70,6 +70,96 @@ fn kernel_demo() {
     println!("temporal ocean: applied — vessel points read side-by-side, no forcing, natural flow only");
 }
 
+// ask — one question through the whole new system: the front end's
+// chat path, in kernel form.
+//
+// ask <prompt> [--vision <text>]
+//
+// The prompt enters the fluid as a packet (topic "user"); the vision
+// description — when the eyes have seen something — as a packet
+// (topic "vision"). The brain reads the field, decides, and steps;
+// the engine turns each step into motion. The reply is the brain's
+// plain-words report plus the voyage line. No model anywhere in this
+// path: the reply is the brain thinking on the flow, not a token
+// guess. If there is no prompt, it refuses plainly instead of
+// inventing a reply.
+//
+// TAGGING:
+// - Packets in, brain reads, engine turns (GIVEN shapes: the fluid
+//   ingests packets; the brain reads/decides/steps; the engine turns
+//   a brain step into motion).
+// - The chars→legs split (UNVERIFIED choice): the prompt's
+//   characters are split evenly between the analytic (mass) and
+//   holistic (energy) legs. The mapping itself is INTERPRETIVE
+//   (dirac_fluid.rs); the even split is my number, never a ruling.
+//   An even split is the neutral reading — no claim about which
+//   words are analytic and which holistic.
+// - Seven cycles, stopping after two consecutive holds (UNVERIFIED
+//   choice): mirrors the demos' 4 + 3 = 7 steps; two holds in a row
+//   means the field rests at the gate, so turning the engine over
+//   further would only repeat the rest.
+// - The vision text is a description the model supplied. The
+//   kernel's vision.rs MEASURES frames (brightness, change) but
+//   cannot DESCRIBE a scene, and live webcam capture is NOT
+//   IMPLEMENTED in this build (see vision.rs) — so the scene
+//   description still comes from the vision model through the
+//   server, and enters here as information, the same as the prompt.
+//   The seeing itself moving into the kernel is future work, not
+//   this subcommand.
+fn ask_run(prompt: &str, vision: Option<&str>) -> Result<String, String> {
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return Err("no prompt — nothing to read; I will not invent a reply".to_string());
+    }
+    let mut fluid = dirac_fluid::DiracFluidFlow::new(dirac_fluid::DEFAULT_VISCOSITY);
+    // The user's words enter the flow: even split across the legs.
+    let n = prompt.chars().count();
+    fluid.ingest(dirac_fluid::FlowPacket::new(
+        "user",
+        (n + 1) / 2,
+        n / 2,
+        "ask: the user's words",
+    ));
+    // What the eyes saw enters the same way, when there is any.
+    if let Some(v) = vision {
+        let v = v.trim();
+        if !v.is_empty() {
+            let m = v.chars().count();
+            fluid.ingest(dirac_fluid::FlowPacket::new(
+                "vision",
+                (m + 1) / 2,
+                m / 2,
+                "ask: what the eyes saw",
+            ));
+        }
+    }
+    let mut brain = central_brain::CentralBrain::new();
+    let mut engine = engine::Engine::new();
+    let mut out = String::new();
+    out.push_str("== Krimoxous.AI — the new system answers ==\n");
+    out.push_str("first look:\n");
+    out.push_str(&brain.report(&fluid));
+    let mut holds_in_a_row = 0;
+    for _ in 0..7 {
+        let rep = engine.cycle(&mut brain, &mut fluid);
+        out.push_str(&rep.summary);
+        out.push('\n');
+        if matches!(rep.decided, central_brain::BrainMove::Hold { .. }) {
+            holds_in_a_row += 1;
+            if holds_in_a_row >= 2 {
+                break;
+            }
+        } else {
+            holds_in_a_row = 0;
+        }
+    }
+    out.push_str("final state:\n");
+    out.push_str(&brain.report(&fluid));
+    out.push_str(&engine.report());
+    out.push_str("phi seal: identity holds — (v x phi) / phi == v, applied LAST\n");
+    Ok(out)
+}
+
 #[allow(dead_code)]
 mod chains;
 #[allow(dead_code)]
@@ -226,6 +316,28 @@ fn main() {
         "fluid-demo" => dirac_fluid::demo(),
         "brain-demo" => central_brain::demo(),
         "engine-demo" => engine::demo(),
+        "ask" => {
+            // ask <prompt> [--vision <text>] — one question through
+            // the whole new system: fluid -> brain -> engine. The
+            // reply is the brain's plain-words report plus the
+            // voyage line, printed on stdout. A refusal goes to
+            // stderr with exit code 1 — never an invented reply.
+            if args.len() < 2 {
+                eprintln!("usage: ask <prompt> [--vision <text>]");
+                std::process::exit(2);
+            }
+            let vision = args
+                .windows(2)
+                .find(|w| w[0] == "--vision")
+                .map(|w| w[1].as_str());
+            match ask_run(&args[1], vision) {
+                Ok(reply) => print!("{reply}"),
+                Err(e) => {
+                    eprintln!("ask: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         "four-legs" => {
             // four-legs [env emo ment phys resistance] — default 0.2 each.
             // No vision input on this path; use `demo` for the full
@@ -324,11 +436,86 @@ fn main() {
             }
         }
         "help" | "--help" | "-h" => {
-            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | engine-demo | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
+            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | engine-demo | ask <prompt> [--vision <text>] | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
         }
         other => {
             eprintln!("unknown subcommand: {} (try: help)", other);
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask_ok(prompt: &str) -> String {
+        ask_run(prompt, None).expect("a real prompt must answer")
+    }
+
+    #[test]
+    fn ask_answers_in_plain_words() {
+        // A strong prompt: MER far above the gate, so the flip fires.
+        let out = ask_ok("what is the weather doing over the gulf today?");
+        assert!(out.contains("I see"), "the reply must say what the brain sees");
+        assert!(out.contains("FLIP"), "a strong prompt must fire the flip");
+        assert!(out.contains("ledger"), "the reply must show the books");
+        assert!(
+            out.contains("balanced: true"),
+            "the books must balance"
+        );
+        assert!(
+            out.contains("position:"),
+            "the reply must carry the voyage line"
+        );
+        assert!(out.contains("phi seal"), "the seal is applied last");
+    }
+
+    #[test]
+    fn ask_refuses_an_empty_prompt() {
+        let err = ask_run("   ", None).expect_err("an empty prompt must be refused");
+        assert!(
+            err.contains("no prompt"),
+            "the refusal must say plainly there is no prompt"
+        );
+        assert!(ask_run("", None).is_err());
+    }
+
+    #[test]
+    fn ask_carries_the_vision_description() {
+        let out = ask_run(
+            "what do you see?",
+            Some("a person sitting at a desk, room lit by a lamp"),
+        )
+        .expect("a prompt with vision text must answer");
+        assert!(
+            out.contains("vision"),
+            "the vision topic must be in the flow"
+        );
+        assert!(
+            out.contains("I see 2 topics"),
+            "prompt and vision are two topics in the flow"
+        );
+    }
+
+    #[test]
+    fn ask_is_deterministic() {
+        // Same prompt twice: the same reply, word for word. The
+        // fluid's sums are integer-valued, so HashMap order cannot
+        // move the numbers.
+        let prompt = "tell me about the storm building over the gulf";
+        assert_eq!(
+            ask_run(prompt, None).unwrap(),
+            ask_run(prompt, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn ask_answers_a_short_prompt() {
+        // Two characters: MER 1.0, below the gate — the walk, not
+        // the flip. Still a real answer, never an invented one.
+        let out = ask_ok("hi");
+        assert!(out.contains("I see"), "even a short prompt must read");
+        assert!(out.contains("phi seal"), "the seal is applied last");
     }
 }

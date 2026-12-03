@@ -8,6 +8,9 @@ import ollama
 from pathlib import Path
 import json
 import sys
+import asyncio
+import shutil
+import subprocess
 BASE_DIR = Path(__file__).resolve().parent
 
 # ----------------------------------------------------------------------
@@ -47,7 +50,9 @@ def _load_dirac():
         except Exception:
             _router = None
         # Verify the key modules actually resolved (hemisphere.py!).
-        from dirac_internet_central import hemisphere as _hem_check  # noqa
+        from dirac_internet_central import hemisphere as _hem_check
+        if _hem_check is None:
+            raise ImportError("dirac_internet_central.hemisphere did not resolve")
         return DiracInternetCentral, fluid_state_snapshot, _router, "flat"
     except Exception:
         sys.modules.pop("dirac_internet_central", None)
@@ -241,61 +246,94 @@ async def warmup():
     return {"warmed": warmed, "model": MODEL_NAME}
 
 
+# ----------------------------------------------------------------------
+# Rust kernel bridge — the new system answers chat.
+#
+# /api/chat no longer calls the model. It calls the kernel binary
+# (uqtn-kernel.exe) as a subprocess: `ask <prompt> [--vision <text>]`.
+# The kernel has no HTTP server (std-only Rust), so a subprocess is
+# the bridge — the same pattern the kernel itself uses for live
+# readings (live-claim carries numbers in as arguments).
+# The prompt enters the fluid as a packet; the saved vision
+# description — what the eyes saw, described by the vision model
+# (the kernel's vision.rs MEASURES frames but cannot DESCRIBE a
+# scene, and live webcam capture is NOT IMPLEMENTED in this build)
+# — enters as a packet too. No silent fallback to the model: if
+# the kernel is missing or errors, the reply says so plainly.
+# ----------------------------------------------------------------------
+KERNEL_TIMEOUT_SECS = 30
+
+
+def _resolve_kernel_exe():
+    """Find the kernel binary: UQTN_KERNEL_EXE first, then
+    rust/target/release/uqtn-kernel.exe beside this file, then PATH."""
+    env = os.getenv("UQTN_KERNEL_EXE")
+    if env:
+        return env
+    local = BASE_DIR / "rust" / "target" / "release" / "uqtn-kernel.exe"
+    if local.exists():
+        return str(local)
+    for name in ("uqtn-kernel.exe", "uqtn-kernel"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def run_kernel_ask(prompt, vision_text=None):
+    """One question through the kernel. Returns (reply, None) on
+    success, or (None, honest-error-message) — never a model reply."""
+    exe = _resolve_kernel_exe()
+    if not exe:
+        return None, (
+            "The kernel is missing: no uqtn-kernel.exe found. "
+            "Set UQTN_KERNEL_EXE to its path, or build it with "
+            "cargo build --release in the rust folder."
+        )
+    args = [exe, "ask", prompt]
+    if vision_text:
+        args += ["--vision", vision_text]
+    try:
+        proc = subprocess.run(
+           args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KERNEL_TIMEOUT_SECS
+        )
+    except subprocess.TimeoutExpired:
+        return None, (
+            "The kernel took too long to answer (over 30 seconds) "
+            "— no reply, nothing invented."
+        )
+    except Exception as exc:
+        return None, f"The kernel could not be run: {exc}"
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip()
+        if detail:
+            return None, f"The kernel refused to answer: {detail}"
+        return None, "The kernel refused to answer (no detail given)."
+    out = (proc.stdout or "").strip()
+    if not out:
+        return None, "The kernel answered with nothing — no reply, nothing invented."
+    return out, None
+
+
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest):
-    prompt_context = load_prompt_context()
-    state_context = load_state_context()
-    runtime_summary = build_runtime_summary()
-    vision_text = get_vision_text() or "No recent observation"
-
-
-    prompt = f"""
-{prompt_context}
-
-
-{runtime_summary}
-
-
-Current optical observation (if available): {vision_text}
-
-
-Current local state:
-{json.dumps(state_context, ensure_ascii=False)[:4000]}
-
-
-User: {req.prompt}
-Assistant:
-""".strip()
-
-
-    payload = {
-        "model": MODEL_NAME,
-        "prompt": prompt,
-        "stream": False,
-        "keep_alive": "30m",
-    }
-
-
-    try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            resp = await client.post(OLLAMA_URL, json=payload)
-            data = resp.json()
-
-
-        if resp.status_code != 200:
-            return ChatResponse(response=f"Ollama error {resp.status_code}: {data}")
-
-
-        answer = (data.get("response") or "").strip()
-        if not answer:
-            answer = "I did not receive a usable response from the model."
-
-
-        return ChatResponse(response=answer)
-
-
-    except Exception as exc:
-        return ChatResponse(response=f"Backend error: {exc}")
+    """Chat through the new system: the prompt goes to the Rust
+    kernel (`ask`), and the brain's plain-words report plus the
+    voyage line comes back as the reply. The vision description
+    the eyes last saved goes in as a packet too. No model call
+    anywhere on this path — if the kernel is missing or errors,
+    the reply says so plainly instead of falling back."""
+    vision_text = get_vision_text()
+    # run_kernel_ask is blocking; run it off the event loop so a
+    # slow kernel cannot stall warmup/vision while it thinks.
+    answer, error = await asyncio.to_thread(
+        run_kernel_ask, req.prompt, vision_text
+    )
+    if error is not None:
+        return ChatResponse(response=error)
+    if answer is None:
+        return ChatResponse(response="The kernel returned no reply — no reply, nothing invented.")
+    return ChatResponse(response=answer)
 
 
 @app.post("/api/dirac/chat", response_model=DiracChatResponse)

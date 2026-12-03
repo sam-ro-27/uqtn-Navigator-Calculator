@@ -339,6 +339,116 @@
         max-width: 94%;
       }
     }
+
+    /* ---- Mobile (phone) layout - added Dec 2, 2026 ----
+       Addition only: every desktop rule above is untouched.
+       On phones the chat comes first, the state panel stacks
+       below it, the composer sticks to the bottom, and the
+       whole page scrolls as one - no nested scroll traps,
+       no horizontal scrolling. */
+    @media (max-width: 768px) {
+      html,
+      body {
+        overflow-x: hidden;
+        overflow-x: clip;
+      }
+
+      body {
+        display: block;
+        padding: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+      }
+
+      .app {
+        height: auto;
+        min-height: 100vh;
+        min-height: 100dvh;
+        border-radius: 0;
+        overflow: visible;
+      }
+
+      header {
+        padding: 12px 14px;
+      }
+
+      header h1 {
+        font-size: 1.25rem;
+      }
+
+      .main {
+        display: flex;
+        flex-direction: column;
+        flex: none;
+      }
+
+      /* Chat first on a phone; state panel below it. */
+      .chat-area {
+        order: -1;
+      }
+
+      .messages {
+        min-height: 55vh;
+        overflow-y: visible;
+        padding: 14px 12px;
+      }
+
+      .message {
+        max-width: 92%;
+      }
+
+      /* Composer stays visible while the page scrolls. */
+      .composer {
+        position: sticky;
+        bottom: 0;
+        z-index: 5;
+        padding: 10px 12px;
+      }
+
+      .input-row {
+        grid-template-columns: 1fr;
+      }
+
+      .input-row input[type="text"] {
+        grid-column: auto;
+        font-size: 16px;
+        min-height: 44px;
+      }
+
+      .input-row button {
+        min-height: 44px;
+      }
+
+      .sidebar {
+        border-right: 0;
+        border-top: 1px solid #31445c;
+        border-bottom: 0;
+        overflow-y: visible;
+      }
+
+      .state-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      /* The vector readout is long; give it the full row. */
+      .state-grid .state-card:nth-child(6) {
+        grid-column: span 2;
+      }
+
+      .sidebar-buttons button {
+        min-height: 44px;
+      }
+
+      #liveWebcam {
+        height: 180px;
+      }
+
+      /* Let these grow with the page instead of scrolling inside boxes. */
+      .timeline-box,
+      .vision-box {
+        max-height: none;
+      }
+    }
   </style>
 </head>
 
