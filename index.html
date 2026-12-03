@@ -547,21 +547,21 @@
     function $(id) { return document.getElementById(id); }
     function now() { return Date.now(); }
 
-    async function initWebcam().then(ready => { if (ready) toggleVision(); });
-    const videoEl = $("liveWebcam");
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
-        audio: false
-      });
-      videoEl.srcObject = stream;
-      await new Promise(resolve => { videoEl.onloadedmetadata = () => resolve(); });
-      return true;
-    } catch (err) {
-      console.warn("Webcam unavailable:", err.message);
-      return false;
-    }
+    async function initWebcam() {
+      const videoEl = $("liveWebcam");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        await new Promise(resolve => { videoEl.onloadedmetadata = () => resolve(); });
+        return true;
+      } catch (err) {
+        console.warn("Webcam unavailable:", err.message);
+        return false;
+      }
     }
 
     function captureFrameBlob() {
@@ -1104,7 +1104,9 @@ ${getAdvice(calculated)}`;
 
     state = loadState();
     render();
-    initWebcam();
+    // Vision starts on its own with the page now: once the camera is
+    // ready, turn the vision loop on, so a reset can't turn it off.
+    initWebcam().then(ready => { if (ready) toggleVision(); });
     // Warm up the backend model in the background so the first real chat is fast.
     fetch(API_URL.replace("/api/chat", "/api/warmup")).catch(() => { });
     addMessage("Navigator ready. Describe how you feel or ask an operational question to begin.", "bot");
