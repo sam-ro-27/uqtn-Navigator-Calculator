@@ -300,6 +300,78 @@ def _plain_part(output):
     return output
 
 
+def _windows_known_documents_dir():
+    """Documents via the Windows shell itself (SHGetKnownFolderPath,
+    FOLDERID_Documents) — the folder as Windows knows it, OneDrive
+    redirection included. Returns None when it cannot be asked
+    (not Windows, or the call fails); the caller falls through
+    to the env-var chain. Never raises."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        # FOLDERID_Documents {FDD39AD0-238F-46AF-ADB4-6C85480369C6}
+        class _Guid(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", wintypes.BYTE * 8),
+            ]
+
+        fid = _Guid(
+            0xFDD39AD0,
+            0x238F,
+            0x46AF,
+            (wintypes.BYTE * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC6),
+        )
+        path = wintypes.LPWSTR()
+        hr = ctypes.windll.shell32.SHGetKnownFolderPath(
+            ctypes.byref(fid), 0, None, ctypes.byref(path)
+        )
+        if hr != 0 or not path:
+            return None
+        try:
+            result = path.value
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(path)
+        return Path(result) if result else None
+    except Exception:
+        return None
+
+
+def _documents_dir():
+    """The real Documents folder on this machine — resolved
+    properly, never a guessed username or path. The shell
+    folder first (OneDrive redirection included), then the
+    OneDrive folder as the system states it, then the default
+    OneDrive location, then plain Documents, then the home
+    folder's Documents. No Documents anywhere: the temp
+    folder, so the server never fails to start the kernel
+    over a missing folder. The word memory lives here — one
+    shared map, durable, outside the project folder."""
+    if os.name == "nt":
+        known = _windows_known_documents_dir()
+        if known is not None and known.is_dir():
+            return known
+    onedrive = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
+    if onedrive:
+        p = Path(onedrive) / "Documents"
+        if p.is_dir():
+            return p
+    profile = os.environ.get("USERPROFILE")
+    if profile:
+        p = Path(profile) / "OneDrive" / "Documents"
+        if p.is_dir():
+            return p
+        p = Path(profile) / "Documents"
+        if p.is_dir():
+            return p
+    p = Path.home() / "Documents"
+    if p.is_dir():
+        return p
+    return Path(tempfile.gettempdir())
+
 def run_kernel_ask(prompt, vision_text=None):
     """One question through the kernel. Returns (reply, None) on
     success, or (None, honest-error-message) — never a model reply."""
@@ -317,13 +389,12 @@ def run_kernel_ask(prompt, vision_text=None):
     # it talks. That file must NOT land in the project folder:
     # Live Server reloads the page on any file change there
     # (the same reason the vision text lives in the temp
-    # folder). So the conversation's word memory lives in the
-    # temp folder — separate from the book's map the
-    # command line uses.
+    # folder). So the one shared word memory lives in
+    # Documents — durable, outside the project — the same file
+    # the command line uses. The server passes the explicit
+    # path so both sides agree.
     env = dict(os.environ)
-    env["UQTN_WORD_MEMORY"] = str(
-        Path(tempfile.gettempdir()) / "krimoxous_word_memory.txt"
-    )
+    env["UQTN_WORD_MEMORY"] = str(_documents_dir() / "krimoxous_word_memory.txt")
     try:
         proc = subprocess.run(
            args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KERNEL_TIMEOUT_SECS, env=env
