@@ -546,7 +546,7 @@
     function $(id) { return document.getElementById(id); }
     function now() { return Date.now(); }
 
-    async function initWebcam() {
+    async function initWebcam().then(ready => { if (ready) toggleVision(); });
       const videoEl = $("liveWebcam");
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
       try {
