@@ -347,6 +347,7 @@
        whole page scrolls as one - no nested scroll traps,
        no horizontal scrolling. */
     @media (max-width: 768px) {
+
       html,
       body {
         overflow-x: hidden;
@@ -547,20 +548,20 @@
     function now() { return Date.now(); }
 
     async function initWebcam().then(ready => { if (ready) toggleVision(); });
-      const videoEl = $("liveWebcam");
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
-          audio: false
-        });
-        videoEl.srcObject = stream;
-        await new Promise(resolve => { videoEl.onloadedmetadata = () => resolve(); });
-        return true;
-      } catch (err) {
-        console.warn("Webcam unavailable:", err.message);
-        return false;
-      }
+    const videoEl = $("liveWebcam");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+        audio: false
+      });
+      videoEl.srcObject = stream;
+      await new Promise(resolve => { videoEl.onloadedmetadata = () => resolve(); });
+      return true;
+    } catch (err) {
+      console.warn("Webcam unavailable:", err.message);
+      return false;
+    }
     }
 
     function captureFrameBlob() {
