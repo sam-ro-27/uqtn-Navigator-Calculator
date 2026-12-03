@@ -107,18 +107,18 @@ fn kernel_demo() {
 //   The seeing itself moving into the kernel is future work, not
 //   this subcommand.
 fn ask_run(prompt: &str, vision: Option<&str>) -> Result<String, String> {
-    ask_run_loaded(prompt, vision, &memory_bridge::load_bridge_for_run())
+    ask_run_loaded(prompt, vision, &memory_bridge::load_memory_for_run())
 }
 
-/// `ask` with the bridge already loaded — the testable half: the
-/// bridge enters the fluid as packets under topic "memory", and
+/// `ask` with the memory already loaded — the testable half: the
+/// memory enters the fluid as packets under topic "memory", and
 /// its key facts appear in the first look, with the staleness
-/// line beside them. A missing bridge is one honest line, and the
-/// brain still answers from the prompt and the vision.
+/// line beside them. A missing memory set is one honest line, and
+/// the brain still answers from the prompt and the vision.
 fn ask_run_loaded(
     prompt: &str,
     vision: Option<&str>,
-    bridge: &memory_bridge::BridgeLoad,
+    memory: &memory_bridge::MemorySet,
 ) -> Result<String, String> {
     let prompt = prompt.trim();
     if prompt.is_empty() {
@@ -151,10 +151,10 @@ fn ask_run_loaded(
     let mut out = String::new();
     out.push_str("== Krimoxous.AI — the new system answers ==\n");
     out.push_str("first look:\n");
-    // The bridge enters the flow here, before the brain reads it:
+    // The memory enters the flow here, before the brain reads it:
     // the memory topic joins the first look, and the key facts
-    // print with their staleness line — never as the present.
-    out.push_str(&memory_bridge::memory_block(bridge, &mut fluid));
+    // print with their staleness lines — never as the present.
+    out.push_str(&memory_bridge::memory_block(memory, &mut fluid));
     out.push_str(&brain.report(&fluid));
     let mut holds_in_a_row = 0;
     for _ in 0..7 {
@@ -174,6 +174,113 @@ fn ask_run_loaded(
     out.push_str(&brain.report(&fluid));
     out.push_str(&engine.report());
     out.push_str("phi seal: identity holds — (v x phi) / phi == v, applied LAST\n");
+    Ok(out)
+}
+
+// answer — the brain answers a question for itself, in its own
+// words.
+//
+// answer <question> [--from <url>]
+//
+// The question enters the fluid as a packet (topic "user") and
+// the brain reads and decides, exactly as `ask` does — the memory
+// block prints first, the voyage runs, the books balance. And
+// then the toddler SPEAKS from the question: it starts from the
+// question's words and walks the remembered word map by the
+// existing navigation rule, the same rule `speak` uses. The
+// printed answer is the spoken sentence, with the trace beside
+// it: which word it started from and why, every step's reading,
+// and where the words came from. The question is never learned
+// from — it only selects the starting word, it never teaches the
+// toddler a word it has not heard.
+//
+// TAGGING:
+// - Brain run (GIVEN shapes): identical to `ask` — same fluid
+//   packet, same memory block first, same 7-cycle engine run.
+//   The answer section is appended after the full report.
+// - The start word (UNVERIFIED choice, my rule — his seat): the
+//   FIRST word of the question the toddler has heard, in the
+//   question's own order. An unheard word is skipped, never
+//   invented. Alternative set aside: the heard word with the
+//   most followers, or the one nearest the gate — set aside
+//   because the question's own order is the toddler picking the
+//   question up where it first recognises it, not ranking its
+//   words.
+// - The sentence cap (UNVERIFIED number): 20 words, the same
+//   number as `speak` — one cap for all speaking, not a new one.
+// - The word source (same as `speak`): remembered words first;
+//   a `--from` URL is fetched only when there is no word memory;
+//   otherwise the toddler's first words, labelled exactly as
+//   `speak` labels them. A question with no heard word is
+//   refused honestly — never an invented start, never a silent
+//   fall back.
+// - The honest flag, printed with every answer: the sentence is
+//   a walk through words the toddler has heard, chosen by the
+//   navigation rule — it is NOT a statement of desire, and the
+//   words it can use are only the ones it has heard.
+fn answer_run(question: &str, from: Option<&str>) -> Result<String, String> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err("no prompt — nothing to read; I will not invent a reply".to_string());
+    }
+    // The words to speak from: remembered words first, exactly
+    // as `speak` sets them up — a `--from` URL is fetched only
+    // when there is no word memory, else the first words,
+    // labelled as such.
+    let memory_path = memory_bridge::find_word_memory();
+    let setup = memory_bridge::setup_speak_ocean(memory_path.as_deref(), from)?;
+    let memory = memory_bridge::load_memory_for_run();
+    answer_run_loaded(
+        question,
+        &setup.ocean,
+        &memory,
+        &setup.heard_from,
+        &setup.note,
+    )
+}
+
+/// `answer` with the word ocean and the memory already loaded —
+/// the testable half: the start word is checked before the brain
+/// runs, so a question with no heard word is a clean refusal,
+/// not a report with a refusal stapled on.
+fn answer_run_loaded(
+    question: &str,
+    ocean: &word_ocean::WordOcean,
+    memory: &memory_bridge::MemorySet,
+    heard_from: &str,
+    note: &Option<String>,
+) -> Result<String, String> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err("no prompt — nothing to read; I will not invent a reply".to_string());
+    }
+    let start = ocean.first_known_word(question).ok_or_else(|| {
+        "I have not heard any of those words yet — learn first".to_string()
+    })?;
+    // The brain reads and decides, exactly as `ask` does — the
+    // memory block first, the voyage, the books, the seal.
+    let mut out = ask_run_loaded(question, None, memory)?;
+    // Then the toddler speaks from the question: the walk, with
+    // its trace, and the honest flag beside it.
+    out.push('\n');
+    out.push_str("== its answer, in its own words ==\n");
+    out.push_str(&format!("heard from: {heard_from}\n"));
+    out.push_str(&format!(
+        "words heard: {} ({} distinct)\n",
+        ocean.words_heard(),
+        ocean.distinct_words()
+    ));
+    if let Some(n) = note {
+        out.push_str(&format!("{n}\n"));
+    }
+    out.push_str(&format!(
+        "starting from '{start}' — the first word of the question I have heard (heard {} times, leads to {} words)\n",
+        ocean.total_of(&start),
+        ocean.branching(&start)
+    ));
+    let rep = ocean.speak(&start)?;
+    out.push_str(&rep.plain());
+    out.push_str("note: this sentence is a walk through words the toddler has heard, chosen by the navigation rule — it is not a statement of desire; the words it can use are only the ones it has heard.\n");
     Ok(out)
 }
 
@@ -450,12 +557,12 @@ fn main() {
                 }
             };
             let ocean = setup.ocean;
-            // The bridge enters here too, as the memory topic —
+            // The memory enters here too, as the memory topic —
             // printed before the sentence, with its staleness
-            // line, so the brain speaks from what it remembers.
+            // lines, so the brain speaks from what it remembers.
             let mut fluid = dirac_fluid::DiracFluidFlow::new(dirac_fluid::DEFAULT_VISCOSITY);
-            let bridge = memory_bridge::load_bridge_for_run();
-            print!("{}", memory_bridge::memory_block(&bridge, &mut fluid));
+            let memory = memory_bridge::load_memory_for_run();
+            print!("{}", memory_bridge::memory_block(&memory, &mut fluid));
             match ocean.speak(&args[1]) {
                 Ok(rep) => {
                     println!("heard from: {}", setup.heard_from);
@@ -476,13 +583,13 @@ fn main() {
             }
         }
         "memory" => {
-            // memory — what the brain remembers: the bridge facts
-            // with their staleness line, and the toddler's word
-            // memory. Read-only: nothing here rewrites the bridge
-            // or the word memory.
-            let bridge = memory_bridge::load_bridge_for_run();
+            // memory — what the brain remembers: the merged
+            // memory's facts with their staleness lines, and the
+            // toddler's word memory. Read-only: nothing here
+            // rewrites the memory files or the word memory.
+            let memory = memory_bridge::load_memory_for_run();
             let mut fluid = dirac_fluid::DiracFluidFlow::new(dirac_fluid::DEFAULT_VISCOSITY);
-            print!("{}", memory_bridge::memory_block(&bridge, &mut fluid));
+            print!("{}", memory_bridge::memory_block(&memory, &mut fluid));
             match memory_bridge::find_word_memory() {
                 Some(p) => match memory_bridge::load_word_memory(&p) {
                     Ok((ocean, load)) => {
@@ -538,6 +645,29 @@ fn main() {
                 Ok(reply) => print!("{reply}"),
                 Err(e) => {
                     eprintln!("ask: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "answer" => {
+            // answer <question> [--from <url>] — the brain answers
+            // a question for itself, in its own words: the brain
+            // run exactly as `ask` does, then the toddler speaks
+            // from the question's words by the navigation rule.
+            // A refusal goes to stderr with exit code 1 — never an
+            // invented start word, never an invented answer.
+            if args.len() < 2 {
+                eprintln!("usage: answer <question> [--from <url>]");
+                std::process::exit(2);
+            }
+            let from = args
+                .windows(2)
+                .find(|w| w[0] == "--from")
+                .map(|w| w[1].as_str());
+            match answer_run(&args[1], from) {
+                Ok(reply) => print!("{reply}"),
+                Err(e) => {
+                    eprintln!("answer: {e}");
                     std::process::exit(1);
                 }
             }
@@ -640,7 +770,7 @@ fn main() {
             }
         }
         "help" | "--help" | "-h" => {
-            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | engine-demo | toddler-demo | learn <url> | speak <topic> [--from <url>] | memory | ask <prompt> [--vision <text>] | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
+            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | engine-demo | toddler-demo | learn <url> | speak <topic> [--from <url>] | memory | ask <prompt> [--vision <text>] | answer <question> [--from <url>] | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
         }
         other => {
             eprintln!("unknown subcommand: {} (try: help)", other);
@@ -723,22 +853,24 @@ mod tests {
         assert!(out.contains("phi seal"), "the seal is applied last");
     }
 
-    /// A small bridge in both formats, for the ask tests: the
-    /// generated packet first, the older scaffold second.
-    fn test_bridge() -> memory_bridge::MemoryBridge {
-        memory_bridge::parse_bridge_text(
+    /// A small memory set in both formats, for the ask tests: the
+    /// generated packet first, the older scaffold second — the
+    /// bridge only, no trio.
+    fn test_bridge() -> memory_bridge::MemorySet {
+        memory_bridge::MemorySet::from_bridge(memory_bridge::parse_memory_text(
             "project_name=Unified Quantum-Temporal Navigation\n\
              assistant_identifier=Navigator\n\
              generated_at=2026-08-17T23:22:59.556249+00:00\n\
              - CURRENT_FOCUS: microsized memory recall algorithm\n\
              - CURRENT_BUILD: lightweight recall layer\n\
              - current_focus: Implement and test the local-first memory bridge\n",
-        )
+            memory_bridge::BRIDGE_FILENAME,
+        ))
     }
 
     #[test]
     fn ask_with_bridge_shows_memory_topic_and_facts() {
-        let bridge = memory_bridge::BridgeLoad::Found(test_bridge());
+        let bridge = test_bridge();
         let out = ask_run_loaded("what is the weather doing over the gulf today?", None, &bridge)
             .expect("a prompt with a bridge must answer");
         // The bridge's key facts appear in the first look.
@@ -766,7 +898,7 @@ mod tests {
         let out = ask_run_loaded(
             "what is the weather doing over the gulf today?",
             None,
-            &memory_bridge::BridgeLoad::NotFound,
+            &memory_bridge::MemorySet::empty(),
         )
         .expect("a prompt without a bridge must still answer");
         assert!(
@@ -777,5 +909,113 @@ mod tests {
         assert!(out.contains("I see 1 topic"), "user alone, no memory topic");
         assert!(out.contains("FLIP"));
         assert!(!out.contains("STALE"), "no bridge means no staleness to name");
+    }
+
+    /// A small ocean the toddler has heard, for the answer tests:
+    /// "i want quiet nights." — 4 words, 4 distinct, a pure
+    /// chain: want -> quiet -> nights, then nights has no
+    /// followers. The sentence is "want quiet nights", three
+    /// words, stopped honestly. A chain, not a branch, so the
+    /// walk is forced and the sentence is exact — the rule's
+    /// choosing is covered by the `speak` tests, not here.
+    fn answer_ocean() -> word_ocean::WordOcean {
+        let mut ocean = word_ocean::WordOcean::new();
+        ocean.learn_text("i want quiet nights.");
+        ocean
+    }
+
+    fn answer_loaded(question: &str) -> Result<String, String> {
+        answer_run_loaded(
+            question,
+            &answer_ocean(),
+            &test_bridge(),
+            "test words",
+            &None,
+        )
+    }
+
+    #[test]
+    fn answer_speaks_from_the_first_known_question_word() {
+        let out = answer_loaded("what do you want?")
+            .expect("a question with a heard word must be answered");
+        // The brain run, exactly as `ask`: the memory block first,
+        // the flip, the books, the seal.
+        assert!(out.contains("Unified Quantum-Temporal Navigation"));
+        assert!(out.contains("Navigator"));
+        assert!(out.contains("FLIP"), "a strong question must fire the flip");
+        assert!(out.contains("balanced: true"));
+        assert!(out.contains("phi seal"));
+        // Then the toddler speaks — from the question's words.
+        assert!(
+            out.contains("== its answer, in its own words =="),
+            "the answer section follows the brain run"
+        );
+        assert!(
+            out.contains("starting from 'want' — the first word of the question I have heard"),
+            "the start word and why it was chosen, beside the sentence"
+        );
+        assert!(
+            out.contains("\"want quiet nights\""),
+            "the sentence, exactly as the walk made it: {out}"
+        );
+        assert!(
+            out.contains("want -> quiet"),
+            "the trace shows every step's reading"
+        );
+        assert!(
+            out.contains("stopped — I don't know what comes next yet"),
+            "the stop is honest: nights has no followers"
+        );
+        // The honest flag is printed with the answer — the
+        // sentence is a walk, not a statement of desire.
+        assert!(out.contains("not a statement of desire"));
+        // No word of the question it never heard appears in the
+        // sentence: "what", "do", "you" are not in the walk.
+        let sentence = out
+            .lines()
+            .find(|l| l.starts_with("\"want quiet"))
+            .expect("the sentence line must be there");
+        assert!(!sentence.contains("what"));
+        assert!(!sentence.contains("do"));
+        assert!(!sentence.contains("you"));
+    }
+
+    #[test]
+    fn answer_skips_unheard_words_to_find_its_start() {
+        // "zebra" is never heard — the toddler picks the question
+        // up at the first word it recognises, not the first word.
+        let out = answer_loaded("zebra want quiet")
+            .expect("a question with a heard word later on must be answered");
+        assert!(out.contains("starting from 'want'"));
+        assert!(out.contains("\"want quiet nights\""));
+    }
+
+    #[test]
+    fn answer_refuses_when_no_question_word_is_heard() {
+        let err = answer_loaded("zebra xylophone")
+            .expect_err("a question with no heard word must be refused");
+        assert!(
+            err.contains("have not heard any of those words yet"),
+            "the refusal must say plainly no word was heard: {err}"
+        );
+        assert!(err.contains("learn first"));
+    }
+
+    #[test]
+    fn answer_refuses_an_empty_question() {
+        let err = answer_run("   ", None).expect_err("an empty question must be refused");
+        assert!(
+            err.contains("no prompt"),
+            "the refusal must say plainly there is no question: {err}"
+        );
+        assert!(answer_run("", None).is_err());
+    }
+
+    #[test]
+    fn answer_is_deterministic() {
+        // Same question, same ocean, same memory: the same answer,
+        // word for word — the walk is sorted, never random.
+        let q = "what do you want?";
+        assert_eq!(answer_loaded(q).unwrap(), answer_loaded(q).unwrap());
     }
 }

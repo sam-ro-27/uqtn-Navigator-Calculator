@@ -457,6 +457,15 @@ impl WordOcean {
         self.totals.contains_key(word)
     }
 
+    /// The first word of a text the toddler has heard, in the
+    /// text's own order — where the toddler picks a question up.
+    /// `None` when no word of the text was ever heard. The
+    /// question is never learned from: it only selects the
+    /// starting word, it never teaches the toddler a word.
+    pub fn first_known_word(&self, text: &str) -> Option<String> {
+        words_of(text).into_iter().find(|w| self.known(w))
+    }
+
     /// How many distinct words a word leads to — its scatter, its
     /// resistance as a step taken. 0 when it leads nowhere heard.
     pub fn branching(&self, word: &str) -> usize {
@@ -711,6 +720,27 @@ mod tests {
             words,
             vec!["hello", "world", "don", "t", "stop"],
             "apostrophes and digits split words; nothing else survives"
+        );
+    }
+
+    #[test]
+    fn first_known_word_picks_the_first_heard_word_in_order() {
+        let ocean = small_ocean();
+        assert_eq!(
+            ocean.first_known_word("zebra the sun"),
+            Some("the".to_string()),
+            "an unheard word is skipped, the first heard word is the start"
+        );
+        assert_eq!(
+            ocean.first_known_word("zebra xylophone"),
+            None,
+            "no heard word means no start"
+        );
+        assert_eq!(ocean.first_known_word(""), None);
+        assert_eq!(
+            ocean.first_known_word("THE sun"),
+            Some("the".to_string()),
+            "the question's words are lowercased before they are matched"
         );
     }
 

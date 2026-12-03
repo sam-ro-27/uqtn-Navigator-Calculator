@@ -1,0 +1,13 @@
+CURRENT_FOCUS=Connect Krimoxous.AI to the local UQTN Navigator API and memory system
+CURRENT_BUILD=Integrated offline Navigator with UQTN math branches, zeta lattice, rotor simulation, and FastAPI bridge
+CURRENT_METHOD=Field-layer first, domain translation second
+CURRENT_APPLICATION=Krimoxous.AI
+CURRENT_ASSISTANT=Navigator
+CURRENT_TARGETS=UQTN preservation, AI collaboration, local browser integration, temporal memory, cross-domain application
+CURRENT_RUNTIME=Local Python FastAPI server at http://127.0.0.1:8000
+CURRENT_MEMORY=core_memory.txt, active_state.txt, session_delta.txt, memory_bridge.txt
+CURRENT_MATH=Parallel MER branches with phi multiplication and reciprocal-phi comparison
+CURRENT_LATTICE=Zeta anchor nodes with bidirectional propagation
+CURRENT_STATUS=Python Navigator, UQTN math, zeta lattice, rotor simulation, memory, and API server verified independently
+OPEN_QUESTION=How should Krimoxous.AI browser input persistently synchronize with NavigatorAgent and runtime JSON state
+NEXT_ACTION=Test /api/chat and /api/vision from the Krimoxous.AI browser interface
