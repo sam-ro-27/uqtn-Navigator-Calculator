@@ -111,11 +111,19 @@ fn kernel_demo() {
 // plain-words reply, then the marker line `--- measurements ---`,
 // then the technical report byte-for-byte as before. The front
 // end shows only the plain part; the measurements stay under
-// the marker for anyone who wants them. The plain reply speaks
-// from the run's own measurements — what it heard, what it
-// remembers, what it did, where it landed — and when the run
-// measured nothing to move on, the toddler speaks one sentence
-// from what it has heard, never a canned line.
+// the marker for anyone who wants them. The plain reply leads
+// with the toddler's own spoken sentence — its words, exactly
+// as the navigation walk makes them, clumsy allowed — then
+// what the run did and where it landed, in plain words. When
+// the toddler has no words for the question, the plain reply
+// says so honestly instead of inventing a sentence. (Dec 12,
+// 2026: Sam's order — the chat answers with the NI's own
+// words, not only the fixed template. The old echo line —
+// "You said: ..., and I had what the eyes saw too." — and the
+// memory line are retired from the plain part; he flagged the
+// echo as a constant phrase. The memory still enters the
+// fluid and prints in the measurements, and the vision text
+// still enters the fluid the same way.)
 //
 // The conversation teaches: the prompt's words enter the
 // toddler's word map (see `ask_run`), so what it can say grows
@@ -143,87 +151,54 @@ struct AskMoves {
     settled: bool,
 }
 
-/// The question, quoted back so the reply shows what was heard.
-/// Long questions are cut at 200 characters with "…" marking
-/// the cut (UNVERIFIED number, my choice — the front end
-/// already shows his full message; the quote only proves the
-/// brain heard it).
-fn quote_prompt(prompt: &str) -> String {
-    const MAX_QUOTE_CHARS: usize = 200;
-    let prompt = prompt.trim();
-    if prompt.chars().count() > MAX_QUOTE_CHARS {
-        let cut: String = prompt.chars().take(MAX_QUOTE_CHARS).collect();
-        format!("{cut}…")
-    } else {
-        prompt.to_string()
-    }
-}
-
 /// One sentence from what the toddler has heard, starting from
-/// the question's first heard word — the voice when the brain's
-/// run measured nothing to move on. `None` when there is no
-/// ocean, or no word of the question was ever heard.
+/// the question's first heard word — the NI's own voice, leading
+/// the plain reply. `None` when there is no ocean, or no word
+/// of the question was ever heard.
 fn toddler_sentence(prompt: &str, ocean: Option<&word_ocean::WordOcean>) -> Option<String> {
     let ocean = ocean?;
     let start = ocean.first_known_word(prompt)?;
     ocean.speak(&start).ok().map(|rep| rep.sentence)
 }
 
-/// The plain reply: what it heard, what it remembers, what it
-/// did, where it landed — in short sentences, in the voice Sam
-/// asked for: plain, warm, direct, like a person talking.
+/// The plain reply: the toddler's own spoken sentence first,
+/// then what the run did, then where it landed — in short
+/// sentences, in the voice Sam asked for: plain, warm, direct,
+/// like a person talking.
 ///
-/// The voice is fixed wording; the CONTENT is measured, every
-/// line of it. The heard line quotes his words. The memory line
-/// names only what the memory set actually holds. The did line
-/// follows the run's own moves: a flip turned over and moved, a
-/// walk turned it over slowly, holds mean nothing moved — and
-/// when nothing moved, the toddler speaks one sentence from
-/// what it has heard instead of a canned line. The landing line
-/// follows whether the run settled. A sentence here could not
-/// have been written without this run happening: which lines
-/// appear, and what fills them, is the run's own doing.
+/// The first line is the NI answering in its own words: one
+/// sentence walked from the question's first heard word through
+/// the shared word map, exactly as the walk makes it — clumsy
+/// allowed, never polished, never capitalised into fluency
+/// (his ruling, Dec 2, 2026: first speech finds its footing).
+/// When the toddler has no words for the question — no ocean,
+/// or no word of the question was ever heard — the first line
+/// says so honestly instead of inventing a sentence (wording
+/// UNVERIFIED, my choice — his seat to reword). The did line
+/// follows the run's own moves: a flip turned over and moved,
+/// a walk turned it over slowly, holds mean it stayed where it
+/// was. The landing line follows whether the run settled.
 ///
-/// No jargon anywhere in these lines — never MER, phi, chronon,
+/// No jargon in the template lines — never MER, phi, chronon,
 /// gap, ledger, density, chiral, coherence, velocity,
 /// turbulence, laminar, vessel, thrust, drag, fuel, seal, gate,
-/// packet, topic, flip, walk, hold, or cycle. The measurements
-/// live below the marker, in their own words.
+/// packet, topic, flip, walk, hold, or cycle. The spoken
+/// sentence is exempt: it is the toddler's own voice, speaking
+/// only words it has heard — if a banned word is in the map,
+/// it may say it, and that is its voice, not template jargon.
+/// The measurements live below the marker, in their own words.
 fn plain_reply(
     prompt: &str,
-    vision: Option<&str>,
-    memory: &memory_bridge::MemorySet,
     moves: &AskMoves,
     ocean: Option<&word_ocean::WordOcean>,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
-    // Heard: his words, quoted back — and what the eyes saw,
-    // when a picture came with them.
-    let heard = format!("You said: \"{}\"", quote_prompt(prompt));
-    if vision.map(|v| !v.trim().is_empty()).unwrap_or(false) {
-        lines.push(format!("{heard}, and I had what the eyes saw too."));
-    } else {
-        lines.push(format!("{heard}."));
-    }
-    // Remembered: only what the memory set holds.
-    if memory.nothing_found() {
-        lines.push(
-            "I don't have my notes with me right now, so I am starting fresh."
-                .to_string(),
-        );
-    } else {
-        let m = &memory.merged;
-        let line = match (m.project_name(), m.current_focus(), m.current_build()) {
-            (Some(p), Some(f), _) => format!(
-                "I remember the project, {p}, and what we are working on: {f}."
-            ),
-            (Some(p), None, Some(b)) => {
-                format!("I remember the project, {p}, and what we have built: {b}.")
-            }
-            (Some(p), None, None) => format!("I remember the project, {p}."),
-            (None, _, _) => format!("I have {} notes from before.", m.items.len()),
-        };
-        lines.push(line);
+    // Its own words first: the sentence, exactly as the walk
+    // made it — or the honest line when it has no words for
+    // the question (wording UNVERIFIED).
+    match toddler_sentence(prompt, ocean) {
+        Some(sentence) => lines.push(sentence),
+        None => lines.push("I don't have words for that yet.".to_string()),
     }
     // Did: the run's own moves.
     if moves.flips > 0 {
@@ -231,12 +206,7 @@ fn plain_reply(
     } else if moves.walks > 0 {
         lines.push("I turned it over slowly.".to_string());
     } else if moves.holds > 0 {
-        match toddler_sentence(prompt, ocean) {
-            Some(sentence) => {
-                lines.push(format!("Here is what I have heard: \"{sentence}\""))
-            }
-            None => lines.push("I stayed right where I was.".to_string()),
-        }
+        lines.push("I stayed right where I was.".to_string());
     } else {
         lines.push("I had nothing to read this time.".to_string());
     }
@@ -361,11 +331,11 @@ fn ask_run(prompt: &str, vision: Option<&str>) -> Result<String, String> {
 /// its key facts appear in the first look, with the staleness
 /// line beside them. A missing memory set is one honest line, and
 /// the brain still answers from the prompt and the vision. The
-/// ocean, when given, is what the plain reply speaks from when
-/// the run measured nothing to move on; `None` means no words
-/// have been heard to speak from. The returned string is the
-/// plain reply first, the marker line, then the technical report
-/// byte-for-byte as before.
+/// ocean, when given, is what the plain reply speaks from — its
+/// own sentence leads; `None` means no words have been heard to
+/// speak from, and the plain reply says so honestly. The
+/// returned string is the plain reply first, the marker line,
+/// then the technical report byte-for-byte as before.
 fn ask_run_loaded(
     prompt: &str,
     vision: Option<&str>,
@@ -441,8 +411,9 @@ fn ask_run_loaded(
     technical.push_str(&engine.report());
     technical.push_str("phi seal: identity holds — (v x phi) / phi == v, applied LAST\n");
     // Plain first, then the marker, then the measurements — the
-    // plain reply speaks from this run's own moves.
-    let plain = plain_reply(prompt, vision, memory, &moves, ocean);
+    // plain reply leads with the toddler's own sentence, then
+    // speaks from this run's own moves.
+    let plain = plain_reply(prompt, &moves, ocean);
     Ok(format!("{plain}\n{PLAIN_MARKER}\n{technical}"))
 }
 
@@ -651,6 +622,7 @@ mod central_brain;
 mod engine;
 mod word_ocean;
 mod memory_bridge;
+mod brain_internet;
 
 // Krimoxous.AI live-feed analysis CLI (Part 2 port).
 // No arguments -> the original kernel demo, byte-for-byte behaviour.
@@ -1166,6 +1138,33 @@ fn main() {
                 }
             }
         }
+        "brain-live" => {
+            // brain-live [seconds-per-cycle] [max-cycles]
+            // [--from <url>] — the brain internet system: the
+            // central brain drinking from the live internet,
+            // thinking on the flow cycle after cycle. Defaults:
+            // 45 seconds between drinks, run until stopped.
+            // --from drinks from one URL Sam picks instead of
+            // the built-in science rotation.
+            let from = args
+                .windows(2)
+                .find(|w| w[0] == "--from")
+                .map(|w| w[1].as_str());
+            let numbers: Vec<&String> = args[1..]
+                .iter()
+                .filter(|a| !a.starts_with("--"))
+                .filter(|a| Some(a.as_str()) != from)
+                .collect();
+            let seconds: u64 = numbers
+                .first()
+                .and_then(|a| a.parse().ok())
+                .unwrap_or(brain_internet::DEFAULT_SECONDS_PER_CYCLE);
+            let max_cycles: usize = numbers
+                .get(1)
+                .and_then(|a| a.parse().ok())
+                .unwrap_or(0);
+            brain_internet::run(seconds, max_cycles, from);
+        }
         "four-legs" => {
             // four-legs [env emo ment phys resistance] — default 0.2 each.
             // No vision input on this path; use `demo` for the full
@@ -1264,7 +1263,7 @@ fn main() {
             }
         }
         "help" | "--help" | "-h" => {
-            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | engine-demo | toddler-demo | learn <url> | speak <topic> [--from <url>] | memory | correct <word> | corrections | ask <prompt> [--vision <text>] | answer <question> [--from <url>] | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
+            println!("usage: <no args> (kernel demo) | demo | mer <m> <e> <r> | state [env emo ment phys res] | coherence <mer> | motivation <r> [--absent] [--stale <lift>] | routes | vision-demo | vision-stdin | vision-dir <dir> | gateway-brief | gateway-demo | dirac-demo | fluid-demo | brain-demo | engine-demo | toddler-demo | learn <url> | speak <topic> [--from <url>] | memory | correct <word> | corrections | ask <prompt> [--vision <text>] | answer <question> [--from <url>] | brain-live [seconds-per-cycle] [max-cycles] [--from <url>] | four-legs [env emo ment phys res] | framework | daemons | open-items | side-by-side | vessel-demo | live-claim <flux_now> <flux_peak_24h> <run_ts> <window_close>");
         }
         other => {
             eprintln!("unknown subcommand: {} (try: help)", other);
@@ -1306,31 +1305,23 @@ mod tests {
         &out[idx + marker.len()..]
     }
 
-    /// Words the plain reply must never carry — the framework's
-    /// own jargon. Checked against the plain part with quoted
-    /// spans (his words, the toddler's sentence) stripped out,
-    /// since a quote can honestly hold any word he used.
+    /// Words the plain reply's template lines must never carry —
+    /// the framework's own jargon. The first line is exempt: it
+    /// is the toddler's own voice, speaking only words it has
+    /// heard — if a banned word is in the map, it may say it,
+    /// and that is its voice, not template jargon. (When it has
+    /// no words, the first line is the honest line, pinned
+    /// exactly by its own test.) The movement and landing lines
+    /// after it are template, and are checked.
     const PLAIN_BANNED: &[&str] = &[
         "mer", "phi", "chronon", "gap", "ledger", "density", "chiral", "coherence",
         "velocity", "turbulence", "laminar", "vessel", "thrust", "drag", "fuel",
         "seal", "gate", "packet", "topic", "flip", "walk", "hold", "cycle",
     ];
 
-    fn strip_quoted(text: &str) -> String {
-        let mut out = String::new();
-        let mut in_quotes = false;
-        for c in text.chars() {
-            if c == '"' {
-                in_quotes = !in_quotes;
-            } else if !in_quotes {
-                out.push(c);
-            }
-        }
-        out
-    }
-
     fn assert_plain_jargon_free(plain: &str) {
-        let checked = strip_quoted(plain).to_lowercase();
+        let template: Vec<&str> = plain.lines().skip(1).collect();
+        let checked = template.join("\n").to_lowercase();
         for word in PLAIN_BANNED {
             assert!(
                 !checked.contains(word),
@@ -1362,12 +1353,18 @@ mod tests {
             "the reply must carry the voyage line"
         );
         assert!(technical.contains("phi seal"), "the seal is applied last");
-        // And the plain part leads, in plain words.
+        // And the plain part leads, in plain words. No ocean in
+        // this test, so no words to speak from: the honest line
+        // leads, then the movement, then the landing. No echo
+        // line, no memory line — retired Dec 12, 2026.
         let plain = plain_part(&out);
-        assert!(
-            plain.contains("You said: \"what is the weather doing over the gulf today?\""),
-            "the plain reply quotes what was heard: {plain}"
+        assert_eq!(
+            plain.lines().next(),
+            Some("I don't have words for that yet."),
+            "the honest line leads when there are no words: {plain}"
         );
+        assert!(!plain.contains("You said:"), "no echo line: {plain}");
+        assert!(!plain.contains("eyes saw"), "no eyes line: {plain}");
         assert!(plain.contains("It turned over, and I moved."));
         assert!(plain.contains("I have settled for now."));
         assert_plain_jargon_free(plain);
@@ -1386,17 +1383,17 @@ mod tests {
         assert!(!plain.is_empty(), "the plain reply is there");
         assert_eq!(
             plain.lines().count(),
-            4,
-            "heard, remembered, did, landed: {plain}"
+            3,
+            "its own words (or the honest line), did, landed: {plain}"
         );
     }
 
     #[test]
     fn plain_reply_for_a_quiet_run_speaks_from_what_it_heard() {
-        // A run that measured nothing to move on: all holds, so
-        // the toddler speaks one sentence from what it has
-        // heard — built directly, since a real prompt almost
-        // never holds from the first cycle.
+        // A run that measured nothing to move on: all holds.
+        // The toddler's own sentence still leads — it answers
+        // in its own words whether the field moved or not —
+        // then the stayed line, then the landing.
         let mut ocean = word_ocean::WordOcean::new();
         ocean.learn_text("i want quiet nights.");
         let moves = AskMoves {
@@ -1405,48 +1402,103 @@ mod tests {
             holds: 2,
             settled: true,
         };
-        let plain = plain_reply(
-            "want quiet",
-            None,
-            &memory_bridge::MemorySet::empty(),
-            &moves,
-            Some(&ocean),
+        let plain = plain_reply("want quiet", &moves, Some(&ocean));
+        assert_eq!(
+            plain.lines().next(),
+            Some("want quiet nights"),
+            "the toddler's sentence leads, exactly as the walk made it: {plain}"
         );
-        assert!(
-            plain.contains("Here is what I have heard: \"want quiet nights\""),
-            "the toddler's sentence, from what it heard: {plain}"
-        );
+        assert!(plain.contains("I stayed right where I was."));
         assert!(plain.contains("I have settled for now."));
         assert_plain_jargon_free(&plain);
     }
 
     #[test]
     fn plain_reply_without_an_ocean_stays_where_it_was() {
-        // Holds, and no words heard to speak from: the plain
-        // truth, not a canned line.
+        // Holds, and no words heard to speak from: the honest
+        // line leads — never an invented sentence — and the
+        // plain truth follows, not a canned line.
         let moves = AskMoves {
             flips: 0,
             walks: 0,
             holds: 2,
             settled: true,
         };
-        let plain = plain_reply(
-            "hello there",
-            None,
-            &memory_bridge::MemorySet::empty(),
-            &moves,
-            None,
+        let plain = plain_reply("hello there", &moves, None);
+        assert_eq!(
+            plain.lines().next(),
+            Some("I don't have words for that yet."),
+            "the honest line leads: {plain}"
         );
         assert!(plain.contains("I stayed right where I was."));
         assert_plain_jargon_free(&plain);
     }
 
     #[test]
-    fn long_questions_are_quoted_with_the_cut_marked() {
-        let long = "word ".repeat(100);
-        let quoted = quote_prompt(&long);
-        assert!(quoted.ends_with('…'), "the cut is marked: {quoted}");
-        assert!(quoted.chars().count() <= 201);
+    fn plain_reply_leads_with_the_toddlers_own_sentence() {
+        // The wiring Sam ordered Dec 12, 2026: through the whole
+        // ask path, the plain part opens with the NI's own
+        // sentence — walked from the question's first heard word
+        // — then the movement, then the landing. No echo line,
+        // no memory line. The measurements keep their shape.
+        let mut ocean = word_ocean::WordOcean::new();
+        ocean.learn_text("i want quiet nights.");
+        let out = ask_run_loaded(
+            "what do you want?",
+            None,
+            &memory_bridge::MemorySet::empty(),
+            Some(&ocean),
+        )
+        .expect("a question with a heard word must answer");
+        let plain = plain_part(&out);
+        assert_eq!(
+            plain.lines().next(),
+            Some("want quiet nights"),
+            "its own words first, exactly as the walk made them: {plain}"
+        );
+        assert!(!plain.contains("You said:"), "no echo line: {plain}");
+        assert!(!plain.contains("eyes saw"), "no eyes line: {plain}");
+        assert!(
+            !plain.contains("I remember the project"),
+            "no memory line: {plain}"
+        );
+        assert_plain_jargon_free(plain);
+        // The measurements below the marker keep their shape,
+        // byte-for-byte as before this change.
+        let technical = technical_part(&out);
+        assert!(technical.contains("== Krimoxous.AI — the new system answers =="));
+        assert!(technical.contains("first look:"));
+        assert!(technical.contains("final state:"));
+        assert!(technical.contains("balanced: true"));
+        assert!(technical.contains("phi seal: identity holds"));
+    }
+
+    #[test]
+    fn plain_reply_leads_with_the_honest_line_when_no_word_is_known() {
+        // An ocean, but no word of the question was ever heard:
+        // the honest line leads, never an invented sentence.
+        // (The outer `ask_run` learns the question into the map
+        // first, so in the live chat this is reached only when
+        // the question holds no learnable word, or Sam's
+        // corrections took them all out — the loaded level is
+        // where the rule is pinned.)
+        let mut ocean = word_ocean::WordOcean::new();
+        ocean.learn_text("i want quiet nights.");
+        let out = ask_run_loaded(
+            "zebra xylophone",
+            None,
+            &memory_bridge::MemorySet::empty(),
+            Some(&ocean),
+        )
+        .expect("a question must answer even with no heard word");
+        let plain = plain_part(&out);
+        assert_eq!(
+            plain.lines().next(),
+            Some("I don't have words for that yet."),
+            "the honest line leads: {plain}"
+        );
+        assert!(!plain.contains("You said:"), "no echo line: {plain}");
+        assert_plain_jargon_free(plain);
     }
 
     #[test]
@@ -1496,9 +1548,12 @@ mod tests {
             technical.contains("I see 2 topics"),
             "prompt and vision are two topics in the flow"
         );
-        // The plain reply says the picture came with the words.
+        // The vision text still enters the fluid (above), but
+        // the plain reply no longer carries its template line —
+        // retired Dec 12, 2026 with the echo.
         let plain = plain_part(&out);
-        assert!(plain.contains("and I had what the eyes saw too."));
+        assert!(!plain.contains("eyes saw"), "no eyes line: {plain}");
+        assert!(!plain.contains("You said:"), "no echo line: {plain}");
         assert_plain_jargon_free(plain);
     }
 
@@ -1588,12 +1643,14 @@ mod tests {
         assert!(technical.contains("FLIP"));
         assert!(technical.contains("balanced: true"));
         assert!(technical.contains("phi seal"));
-        // The plain reply names the project and the work from the
-        // memory — in plain words.
+        // The memory still enters the flow and prints in the
+        // measurements (above), but the plain reply no longer
+        // carries the memory line — retired Dec 12, 2026.
         let plain = plain_part(&out);
-        assert!(plain.contains(
-            "I remember the project, Unified Quantum-Temporal Navigation, and what we are working on: microsized memory recall algorithm."
-        ));
+        assert!(
+            !plain.contains("I remember the project"),
+            "no memory line in the plain part: {plain}"
+        );
         assert_plain_jargon_free(plain);
     }
 
@@ -1618,10 +1675,14 @@ mod tests {
             !technical.contains("STALE"),
             "no bridge means no staleness to name"
         );
-        // The plain reply says it is starting fresh — no
-        // invented memory.
+        // The plain reply carries no memory line either way —
+        // retired Dec 12, 2026; the missing bridge is said in
+        // the measurements (above), nothing invented.
         let plain = plain_part(&out);
-        assert!(plain.contains("I don't have my notes with me right now, so I am starting fresh."));
+        assert!(
+            !plain.contains("starting fresh"),
+            "no memory line in the plain part: {plain}"
+        );
         assert_plain_jargon_free(plain);
     }
 
